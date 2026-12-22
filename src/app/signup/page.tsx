@@ -6,12 +6,20 @@ import { useRouter } from "next/navigation";
 
 const CITIES = ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Chennai", "Pune"];
 const DIETS = [
-  { value: "veg", label: "Vegetarian" },
-  { value: "jain", label: "Jain (Veg + Jain-friendly)" },
+  { value: "veg", label: "Veg" },
+  { value: "jain", label: "Jain" },
   { value: "eggetarian", label: "Eggetarian" },
-  { value: "nonveg", label: "Non-Vegetarian" },
+  { value: "nonveg", label: "Non-veg" },
 ];
-const ALLERGENS = ["peanut", "tree_nut", "dairy", "gluten", "soy", "egg", "shellfish"];
+const ALLERGENS = [
+  { value: "peanut", label: "Peanut" },
+  { value: "tree_nut", label: "Tree nut" },
+  { value: "dairy", label: "Dairy" },
+  { value: "gluten", label: "Gluten" },
+  { value: "soy", label: "Soy" },
+  { value: "egg", label: "Egg" },
+  { value: "shellfish", label: "Shellfish" },
+];
 
 export default function SignupPage() {
   const router = useRouter();
@@ -64,18 +72,24 @@ export default function SignupPage() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-orange-50/40 p-4">
-      <div className="w-full max-w-lg rounded-2xl border border-neutral-200 bg-white p-8 shadow-sm">
-        <span className="inline-block rounded-full bg-orange-100 px-3 py-1 text-xs font-semibold text-orange-700">
-          Twiggy Genie
-        </span>
-        <h1 className="mt-3 text-2xl font-bold text-neutral-900">Create your account</h1>
-        <p className="mt-1 text-sm text-neutral-600">
-          Your diet &amp; allergen rules are enforced in code on every order.
+    <main className="flex min-h-screen items-center justify-center bg-[var(--bg)] p-4 text-[var(--ink)]">
+      <div className="w-full max-w-lg rounded-lg border border-[var(--border)] bg-[var(--surface)] p-6 sm:p-8">
+        <div className="flex items-center gap-2">
+          <span className="inline-block h-3 w-3 rounded-sm bg-[var(--beetroot)]" />
+          <span className="font-heading text-base font-bold text-[var(--ink)]">
+            Twiggy Genie
+          </span>
+        </div>
+
+        <h1 className="mt-4 font-heading text-2xl font-bold text-[var(--ink)]">
+          Create your account
+        </h1>
+        <p className="mt-1 text-sm text-[var(--ink-muted)]">
+          Set your diet and allergens once—they are enforced in code on every order.
         </p>
 
         {error && (
-          <div className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+          <div className="mt-4 rounded-md border border-[var(--danger)]/40 bg-[var(--danger-soft)] p-3 text-sm text-[var(--danger)]">
             {error}
           </div>
         )}
@@ -83,21 +97,33 @@ export default function SignupPage() {
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label className="block text-sm font-medium text-neutral-700">Name</label>
+              <label
+                htmlFor="signup-name"
+                className="block text-sm font-medium text-[var(--ink)]"
+              >
+                Name
+              </label>
               <input
+                id="signup-name"
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Aarav"
-                className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none"
+                className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--ink)]"
               />
             </div>
             <div>
-              <label className="block text-sm font-medium text-neutral-700">City</label>
+              <label
+                htmlFor="signup-city"
+                className="block text-sm font-medium text-[var(--ink)]"
+              >
+                City
+              </label>
               <select
+                id="signup-city"
                 value={city}
                 onChange={(e) => setCity(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none"
+                className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--ink)]"
               >
                 {CITIES.map((c) => (
                   <option key={c} value={c}>
@@ -108,95 +134,124 @@ export default function SignupPage() {
             </div>
           </div>
 
-          <div>
-            <label className="block text-sm font-medium text-neutral-700">Email</label>
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="you@example.com"
-              className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none"
-            />
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-neutral-700">
-              Password (min 6 chars)
-            </label>
-            <input
-              type="password"
-              required
-              minLength={6}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••"
-              className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none"
-            />
-          </div>
-
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label className="block text-sm font-medium text-neutral-700">Diet</label>
-              <select
-                value={diet}
-                onChange={(e) => setDiet(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none"
+              <label
+                htmlFor="signup-email"
+                className="block text-sm font-medium text-[var(--ink)]"
               >
-                {DIETS.map((d) => (
-                  <option key={d.value} value={d.value}>
-                    {d.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-neutral-700">
-                Default Budget (₹, optional)
+                Email
               </label>
               <input
-                type="number"
-                min={50}
-                value={budget}
-                onChange={(e) => setBudget(e.target.value)}
-                placeholder="e.g. 500"
-                className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none"
+                id="signup-email"
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--ink)]"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="signup-password"
+                className="block text-sm font-medium text-[var(--ink)]"
+              >
+                Password (min 6 chars)
+              </label>
+              <input
+                id="signup-password"
+                type="password"
+                required
+                minLength={6}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••"
+                className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--ink)]"
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-neutral-700">Allergens</label>
+            <span className="block text-sm font-medium text-[var(--ink)]">Diet</span>
             <div className="mt-2 flex flex-wrap gap-2">
-              {ALLERGENS.map((a) => (
-                <button
-                  key={a}
-                  type="button"
-                  onClick={() => toggleAllergen(a)}
-                  className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
-                    allergens.includes(a)
-                      ? "border-orange-600 bg-orange-600 text-white"
-                      : "border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-50"
-                  }`}
-                >
-                  {a}
-                </button>
-              ))}
+              {DIETS.map((d) => {
+                const active = diet === d.value;
+                return (
+                  <button
+                    key={d.value}
+                    type="button"
+                    onClick={() => setDiet(d.value)}
+                    aria-pressed={active}
+                    className={`rounded-md border px-3 py-1.5 text-xs font-medium transition ${
+                      active
+                        ? "border-[var(--leaf)] bg-[var(--leaf)] text-white"
+                        : "border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+                    }`}
+                  >
+                    {d.label}
+                  </button>
+                );
+              })}
             </div>
+          </div>
+
+          <div>
+            <span className="block text-sm font-medium text-[var(--ink)]">
+              Allergens to avoid
+            </span>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {ALLERGENS.map((a) => {
+                const active = allergens.includes(a.value);
+                return (
+                  <button
+                    key={a.value}
+                    type="button"
+                    onClick={() => toggleAllergen(a.value)}
+                    aria-pressed={active}
+                    className={`rounded-md border px-3 py-1.5 text-xs font-medium transition ${
+                      active
+                        ? "border-[var(--beetroot)] bg-[var(--beetroot)] text-white"
+                        : "border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+                    }`}
+                  >
+                    {a.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <label
+              htmlFor="signup-budget"
+              className="block text-sm font-medium text-[var(--ink)]"
+            >
+              Default budget (₹, optional)
+            </label>
+            <input
+              id="signup-budget"
+              type="number"
+              min={50}
+              value={budget}
+              onChange={(e) => setBudget(e.target.value)}
+              placeholder="e.g. 500"
+              className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--ink)]"
+            />
           </div>
 
           <button
             type="submit"
             disabled={loading}
-            className="w-full rounded-lg bg-orange-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-orange-700 disabled:opacity-50"
+            className="w-full rounded-md bg-[var(--beetroot)] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[var(--beetroot-hover)] disabled:opacity-50"
           >
             {loading ? "Creating account..." : "Create account"}
           </button>
         </form>
 
-        <p className="mt-6 text-center text-sm text-neutral-600">
+        <p className="mt-6 text-center text-sm text-[var(--ink-muted)]">
           Already have an account?{" "}
-          <Link href="/login" className="font-semibold text-orange-600 hover:underline">
+          <Link href="/login" className="font-semibold text-[var(--beetroot)] hover:underline">
             Sign in
           </Link>
         </p>

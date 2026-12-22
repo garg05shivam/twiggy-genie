@@ -187,9 +187,8 @@ function extractCompactDishes(traces: ToolTrace[]): CompactDishRow[] {
 }
 
 function extractPendingPreview(messages: ChatMessage[]) {
-  const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
-  if (!lastAssistant) return null;
-  const previewTrace = [...lastAssistant.toolTraces]
+  const allTraces = messages.flatMap((m) => (m.role === "assistant" ? m.toolTraces : []));
+  const previewTrace = [...allTraces]
     .reverse()
     .find((t) => t.name === "preview_order" && !t.isError);
   if (!previewTrace || !previewTrace.result || typeof previewTrace.result !== "object") {
@@ -198,14 +197,25 @@ function extractPendingPreview(messages: ChatMessage[]) {
   const r = previewTrace.result as Record<string, unknown>;
   if (typeof r.confirmation_id !== "string") return null;
 
-  const alreadyPlaced = lastAssistant.toolTraces.some(
+  const previewIdx = allTraces.lastIndexOf(previewTrace);
+  const tracesAfterPreview = allTraces.slice(previewIdx + 1);
+  const alreadyPlaced = tracesAfterPreview.some(
     (t) => t.name === "place_order" && !t.isError
   );
   if (alreadyPlaced) return null;
 
+  const highValueWarningShown = tracesAfterPreview.some(
+    (t) =>
+      t.name === "place_order" &&
+      t.isError &&
+      (t.result as { error?: { code?: string } } | undefined)?.error?.code ===
+        "HIGH_VALUE_CONFIRMATION_REQUIRED"
+  );
+
   return {
     confirmationId: r.confirmation_id,
     requiresExtraConfirmation: Boolean(r.requires_extra_confirmation),
+    highValueWarningShown,
     totalAmount: Number(r.total_amount ?? 0),
   };
 }
@@ -712,20 +722,24 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
                   type="button"
                   onClick={() => {
                     setMobileSheetOpen(false);
+                    const isSecondStep =
+                      pendingPreview.requiresExtraConfirmation &&
+                      pendingPreview.highValueWarningShown;
                     sendMessage(
-                      pendingPreview.requiresExtraConfirmation
+                      isSecondStep
                         ? "Yes, I confirm this high-value order"
                         : "Yes, confirm order",
                       {
                         confirmationId: pendingPreview.confirmationId,
-                        acknowledgeHighValue: pendingPreview.requiresExtraConfirmation,
+                        acknowledgeHighValue: isSecondStep,
                       }
                     );
                   }}
                   className="w-full rounded-md bg-[var(--beetroot)] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[var(--beetroot-hover)]"
                 >
-                  {pendingPreview.requiresExtraConfirmation
-                    ? `Confirm high-value order · ₹${pendingPreview.totalAmount}`
+                  {pendingPreview.requiresExtraConfirmation &&
+                  pendingPreview.highValueWarningShown
+                    ? `Confirm high-value order (> ₹2,000) · ₹${pendingPreview.totalAmount}`
                     : `Confirm order · ₹${pendingPreview.totalAmount}`}
                 </button>
               )}

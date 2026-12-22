@@ -1,22 +1,20 @@
-const APPROVAL_PHRASES = [
+const PURE_APPROVAL_PHRASES = new Set([
   "yes",
   "yeah",
   "yep",
   "yup",
-  "sure",
   "ok",
   "okay",
+  "sure",
   "confirm",
   "confirmed",
-  "place order",
-  "place the order",
   "go ahead",
   "proceed",
+  "place order",
+  "place the order",
   "do it",
   "approved",
-  "order now",
   "sounds good",
-  // Hinglish approvals (also supports Phase 10)
   "haan",
   "haa",
   "ha",
@@ -28,10 +26,63 @@ const APPROVAL_PHRASES = [
   "kardo",
   "order kar do",
   "order kardo",
-  "chalo",
-];
+  "haan kar do",
+  "haan order kar do",
+  "yes confirm",
+  "yes confirm order",
+  "yes place order",
+  "yes place the order",
+  "yes go ahead",
+  "yes proceed",
+  "yes do it",
+  "ok confirm",
+  "ok place order",
+  "ok go ahead",
+  "sure confirm",
+  "sure go ahead",
+]);
 
-const CAVEAT_OR_NEGATION_WORDS = [
+const POLITE_SUFFIXES = new Set(["please", "pls", "ji", "thanks", "thank you"]);
+
+const REJECTED_WORDS = new Set([
+  "what",
+  "which",
+  "why",
+  "how",
+  "when",
+  "where",
+  "who",
+  "kya",
+  "kaise",
+  "kab",
+  "kahan",
+  "kaun",
+  "is",
+  "are",
+  "can",
+  "could",
+  "would",
+  "should",
+  "will",
+  "else",
+  "other",
+  "different",
+  "make",
+  "add",
+  "two",
+  "three",
+  "more",
+  "less",
+  "extra",
+  "another",
+  "also",
+  "ek",
+  "aur",
+  "karo",
+  "batao",
+  "dikhao",
+  "eat",
+  "safe",
   "but",
   "however",
   "except",
@@ -48,7 +99,6 @@ const CAVEAT_OR_NEGATION_WORDS = [
   "no",
   "nope",
   "nah",
-  "don't",
   "dont",
   "not",
   "lekin",
@@ -61,36 +111,48 @@ const CAVEAT_OR_NEGATION_WORDS = [
   "hata",
   "badlo",
   "badal",
-];
+]);
 
 /**
- * Returns true ONLY if the user's message is an unambiguous approval
- * without any caveats, modifications, or negations.
- * e.g. "yes" -> true, "haan" -> true, "yes but remove the drink" -> false, "haan lekin..." -> false.
+ * Strict approval check: accepts ONLY short, pure approvals.
+ * Rejects questions ("?"), new requests, modifications, and caveats
+ * such as "yes, make it two", "is it ok to eat this?", "sure, what else is there?",
+ * and "haan ek aur add karo".
  */
 export function isExplicitApproval(message: string): boolean {
+  if (message.includes("?")) return false;
+  if (/\d/.test(message)) return false;
+
   const cleaned = message
     .trim()
     .toLowerCase()
-    .replace(/[.,!?;:'"()]/g, " ")
+    .replace(/['’]/g, "")
+    .replace(/[.,!;:"()\-–—]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 
   if (!cleaned) return false;
 
   const words = cleaned.split(" ");
+  if (words.length > 6) return false;
+
   for (const w of words) {
-    if (CAVEAT_OR_NEGATION_WORDS.includes(w)) {
+    if (REJECTED_WORDS.has(w)) {
       return false;
     }
   }
 
-  // Must match one of the approval phrases as whole words or exact phrase
-  return APPROVAL_PHRASES.some((phrase) => {
-    if (cleaned === phrase) return true;
-    const regex = new RegExp(`(^|\\s)${phrase.replace(/\s+/g, "\\s+")}(\\s|$)`);
-    return regex.test(cleaned);
-  });
+  if (PURE_APPROVAL_PHRASES.has(cleaned)) return true;
+
+  // Allow "[pure approval] [polite suffix]" e.g. "yes please", "haan ji", "confirm thank you"
+  for (const suffix of POLITE_SUFFIXES) {
+    if (cleaned.endsWith(` ${suffix}`)) {
+      const base = cleaned.slice(0, -(suffix.length + 1)).trim();
+      if (PURE_APPROVAL_PHRASES.has(base)) return true;
+    }
+  }
+
+  return false;
 }
 
 export interface PriorPreviewInfo {
@@ -101,7 +163,7 @@ export interface PriorPreviewInfo {
 
 /**
  * Scans earlier assistant turns' tool traces to find valid confirmation_ids
- * that were already presented to the user in a previous turn.
+ * and whether a high-value (> ₹2,000) second warning was already shown.
  */
 export function extractPriorConfirmations(
   historyTraces: Array<{ name: string; result?: unknown; isError?: boolean }>
@@ -109,7 +171,12 @@ export function extractPriorConfirmations(
   const map = new Map<string, PriorPreviewInfo>();
 
   for (const trace of historyTraces) {
-    if (trace.name === "preview_order" && !trace.isError && trace.result && typeof trace.result === "object") {
+    if (
+      trace.name === "preview_order" &&
+      !trace.isError &&
+      trace.result &&
+      typeof trace.result === "object"
+    ) {
       const r = trace.result as Record<string, unknown>;
       if (typeof r.confirmation_id === "string") {
         map.set(r.confirmation_id, {
@@ -119,10 +186,14 @@ export function extractPriorConfirmations(
         });
       }
     }
-    if (trace.name === "place_order" && trace.isError && trace.result && typeof trace.result === "object") {
+    if (
+      trace.name === "place_order" &&
+      trace.isError &&
+      trace.result &&
+      typeof trace.result === "object"
+    ) {
       const errObj = (trace.result as { error?: { code?: string } }).error;
       if (errObj?.code === "HIGH_VALUE_CONFIRMATION_REQUIRED") {
-        // Mark all prior high-value confirmations as having shown the warning
         for (const info of map.values()) {
           if (info.requiresExtraConfirmation) {
             info.highValueWarningShown = true;

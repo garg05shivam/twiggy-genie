@@ -1,6 +1,6 @@
 import { google } from "@ai-sdk/google";
 import { groq } from "@ai-sdk/groq";
-import type { LanguageModel } from "ai";
+import { wrapLanguageModel, type LanguageModel } from "ai";
 
 export type LlmProviderName = "gemini" | "groq";
 
@@ -8,27 +8,6 @@ export interface LlmConfig {
   provider: LlmProviderName;
   modelName: string;
   model: LanguageModel;
-}
-
-export function getLlmConfig(): LlmConfig {
-  const rawProvider = (process.env.LLM_PROVIDER || "gemini").trim().toLowerCase();
-  const provider: LlmProviderName = rawProvider === "groq" ? "groq" : "gemini";
-
-  if (provider === "groq") {
-    const modelName = process.env.LLM_MODEL || "llama-3.3-70b-versatile";
-    return {
-      provider,
-      modelName,
-      model: groq(modelName),
-    };
-  }
-
-  const modelName = process.env.LLM_MODEL || "gemini-2.5-flash";
-  return {
-    provider,
-    modelName,
-    model: google(modelName),
-  };
 }
 
 export function isRateLimitError(err: unknown): boolean {
@@ -41,7 +20,13 @@ export function isRateLimitError(err: unknown): boolean {
     isRetryable?: boolean;
   };
   if (e.isRetryable) return true;
-  if (e.statusCode === 429 || e.status === 429 || e.statusCode === 503 || e.status === 503 || e.statusCode === 502) {
+  if (
+    e.statusCode === 429 ||
+    e.status === 429 ||
+    e.statusCode === 503 ||
+    e.status === 503 ||
+    e.statusCode === 502
+  ) {
     return true;
   }
   const msg = (e.message || "").toLowerCase();
@@ -78,4 +63,43 @@ export async function withRetry<T>(
     }
   }
   throw lastErr;
+}
+
+/**
+ * Wraps only the individual LanguageModel call (doGenerate / doStream) with retry/backoff,
+ * so a failed model step never re-runs tools that already executed in earlier steps.
+ */
+export function wrapModelWithRetry(
+  model: Exclude<LanguageModel, string>,
+  retryFn: typeof withRetry = withRetry
+): LanguageModel {
+  return wrapLanguageModel({
+    model,
+    middleware: {
+      specificationVersion: "v3",
+      wrapGenerate: async ({ doGenerate }) => retryFn(async () => await doGenerate()),
+      wrapStream: async ({ doStream }) => retryFn(async () => await doStream()),
+    },
+  });
+}
+
+export function getLlmConfig(): LlmConfig {
+  const rawProvider = (process.env.LLM_PROVIDER || "gemini").trim().toLowerCase();
+  const provider: LlmProviderName = rawProvider === "groq" ? "groq" : "gemini";
+
+  if (provider === "groq") {
+    const modelName = process.env.LLM_MODEL || "llama-3.3-70b-versatile";
+    return {
+      provider,
+      modelName,
+      model: wrapModelWithRetry(groq(modelName)),
+    };
+  }
+
+  const modelName = process.env.LLM_MODEL || "gemini-2.5-flash";
+  return {
+    provider,
+    modelName,
+    model: wrapModelWithRetry(google(modelName)),
+  };
 }

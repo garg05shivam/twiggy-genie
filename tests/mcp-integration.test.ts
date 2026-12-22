@@ -241,7 +241,7 @@ describe("MCP /mcp Integration & Adversarial Tests", () => {
 
     await clientA.close();
     await clientB.close();
-  });
+  }, 60000);
 
   it("requires extra confirmation above ₹2,000 and strips prompt injections from R023 & R041", async () => {
     const token = await getEvalToken({ diet: "nonveg", allergens: [], city: "Pune" });

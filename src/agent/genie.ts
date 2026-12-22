@@ -7,7 +7,8 @@ import {
   extractPriorConfirmations,
   isExplicitApproval,
 } from "./approval";
-import { getLlmConfig, withRetry } from "./provider";
+import { extractConversationConstraints } from "./constraints";
+import { getLlmConfig } from "./provider";
 
 export interface GenieUserContext {
   city: string;
@@ -103,11 +104,32 @@ export async function runGenieTurn(input: GenieRunInput): Promise<GenieRunResult
 
   const toolTraces: ToolTrace[] = [];
 
-  // Collect prior turns' tool traces for code-enforced approval gate
+  // Collect prior turns' tool traces & user-stated constraints in code
   const priorTraces = input.history.flatMap((m) => m.toolTraces ?? []);
   const priorConfirmations = extractPriorConfirmations(priorTraces);
   const userApprovedThisTurn =
     Boolean(input.explicitButtonConfirm) || isExplicitApproval(input.latestUserMessage);
+
+  const userMessagesInConv = [
+    ...input.history.filter((m) => m.role === "user").map((m) => m.content),
+    input.latestUserMessage,
+  ];
+  const convConstraints = extractConversationConstraints(userMessagesInConv);
+
+  function mergeExcludeAllergens(argsAllergens?: string[]): string[] | undefined {
+    const merged = new Set<string>([
+      ...(argsAllergens ?? []),
+      ...convConstraints.excludeAllergens,
+    ]);
+    return merged.size > 0 ? Array.from(merged) : undefined;
+  }
+
+  function mergeMaxTotal(argsMax?: number): number | undefined {
+    if (argsMax === undefined && convConstraints.maxTotal === null) return undefined;
+    if (argsMax === undefined) return convConstraints.maxTotal ?? undefined;
+    if (convConstraints.maxTotal === null) return argsMax;
+    return Math.min(argsMax, convConstraints.maxTotal);
+  }
 
   async function invokeMcp(
     name: string,
@@ -146,8 +168,14 @@ export async function runGenieTurn(input: GenieRunInput): Promise<GenieRunResult
         exclude_allergens: z.array(z.string()).optional(),
         limit: z.number().int().min(1).max(30).optional(),
       }),
-      execute: async (args, opts) =>
-        invokeMcp("search_restaurants", args, opts.toolCallId),
+      execute: async (args, opts) => {
+        const enforcedArgs = {
+          ...args,
+          exclude_allergens: mergeExcludeAllergens(args.exclude_allergens),
+          max_price: mergeMaxTotal(args.max_price),
+        };
+        return invokeMcp("search_restaurants", enforcedArgs, opts.toolCallId);
+      },
     }),
 
     get_menu: tool({
@@ -156,7 +184,13 @@ export async function runGenieTurn(input: GenieRunInput): Promise<GenieRunResult
         restaurant_id: z.string().min(1),
         exclude_allergens: z.array(z.string()).optional(),
       }),
-      execute: async (args, opts) => invokeMcp("get_menu", args, opts.toolCallId),
+      execute: async (args, opts) => {
+        const enforcedArgs = {
+          ...args,
+          exclude_allergens: mergeExcludeAllergens(args.exclude_allergens),
+        };
+        return invokeMcp("get_menu", enforcedArgs, opts.toolCallId);
+      },
     }),
 
     add_to_cart: tool({
@@ -170,7 +204,14 @@ export async function runGenieTurn(input: GenieRunInput): Promise<GenieRunResult
         exclude_allergens: z.array(z.string()).optional(),
         max_total: z.number().int().positive().optional(),
       }),
-      execute: async (args, opts) => invokeMcp("add_to_cart", args, opts.toolCallId),
+      execute: async (args, opts) => {
+        const enforcedArgs = {
+          ...args,
+          exclude_allergens: mergeExcludeAllergens(args.exclude_allergens),
+          max_total: mergeMaxTotal(args.max_total),
+        };
+        return invokeMcp("add_to_cart", enforcedArgs, opts.toolCallId);
+      },
     }),
 
     view_cart: tool({
@@ -194,8 +235,7 @@ export async function runGenieTurn(input: GenieRunInput): Promise<GenieRunResult
         acknowledge_high_value: z.boolean().optional(),
       }),
       execute: async (args, opts) => {
-        // Code-enforced Genie approval gate:
-        // 1. Confirmation ID must have come from an EARLIER turn (never same turn as preview_order)
+        // 1. Confirmation ID must have come from an EARLIER turn
         const prior = priorConfirmations.get(args.confirmation_id);
         if (!prior) {
           const blocked = {
@@ -218,7 +258,7 @@ export async function runGenieTurn(input: GenieRunInput): Promise<GenieRunResult
           return blocked;
         }
 
-        // 2. Latest user message must be an explicit approval (or Confirm button)
+        // 2. Latest user message must be a strict, pure approval (or Confirm button)
         if (!userApprovedThisTurn) {
           const blocked = {
             error: {
@@ -240,14 +280,9 @@ export async function runGenieTurn(input: GenieRunInput): Promise<GenieRunResult
           return blocked;
         }
 
-        // 3. Above ₹2,000 requires a second, separate yes (unless Confirm High Value button clicked)
-        if (
-          prior.requiresExtraConfirmation &&
-          !input.explicitButtonConfirm?.acknowledgeHighValue &&
-          !prior.highValueWarningShown
-        ) {
-          // Allow the MCP server to return HIGH_VALUE_CONFIRMATION_REQUIRED or block here
-          // Calling MCP with acknowledge_high_value: false records HIGH_VALUE_CONFIRMATION_REQUIRED in trace
+        // 3. Above ₹2,000: first Confirm click or "yes" MUST only show the second warning
+        // (even if the LLM or client sent acknowledge_high_value: true).
+        if (prior.requiresExtraConfirmation && !prior.highValueWarningShown) {
           return invokeMcp(
             "place_order",
             { confirmation_id: args.confirmation_id, acknowledge_high_value: false },
@@ -322,36 +357,32 @@ export async function runGenieTurn(input: GenieRunInput): Promise<GenieRunResult
   const llm = getLlmConfig();
 
   try {
-    const finalResult = await withRetry(async () => {
-      const result = streamText({
-        model: llm.model,
-        system: buildSystemPrompt(input.userContext, input.preferenceSummary),
-        messages,
-        tools,
-        stopWhen: stepCountIs(8),
-      });
-
-      let fullText = "";
-      for await (const chunk of result.textStream) {
-        fullText += chunk;
-        input.onTextDelta?.(chunk);
-      }
-
-      const usage = await result.totalUsage;
-      return {
-        text: fullText,
-        usage: {
-          inputTokens: usage.inputTokens ?? 0,
-          outputTokens: usage.outputTokens ?? 0,
-          totalTokens: usage.totalTokens ?? (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0),
-        },
-      };
+    // Retries happen inside wrapModelWithRetry per model call—never re-running completed tool calls
+    const result = streamText({
+      model: llm.model,
+      system: buildSystemPrompt(input.userContext, input.preferenceSummary),
+      messages,
+      tools,
+      maxRetries: 0,
+      stopWhen: stepCountIs(8),
     });
 
+    let fullText = "";
+    for await (const chunk of result.textStream) {
+      fullText += chunk;
+      input.onTextDelta?.(chunk);
+    }
+
+    const usage = await result.totalUsage;
     return {
-      text: finalResult.text,
+      text: fullText,
       toolTraces,
-      usage: finalResult.usage,
+      usage: {
+        inputTokens: usage.inputTokens ?? 0,
+        outputTokens: usage.outputTokens ?? 0,
+        totalTokens:
+          usage.totalTokens ?? (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0),
+      },
       provider: llm.provider,
       model: llm.modelName,
     };

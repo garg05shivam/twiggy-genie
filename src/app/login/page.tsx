@@ -36,61 +36,77 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-orange-50/40 p-4">
-      <div className="w-full max-w-md rounded-2xl border border-neutral-200 bg-white p-8 shadow-sm">
-        <div className="mb-6">
-          <span className="inline-block rounded-full bg-orange-100 px-3 py-1 text-xs font-semibold text-orange-700">
+    <main className="flex min-h-screen items-center justify-center bg-[var(--bg)] p-4 text-[var(--ink)]">
+      <div className="w-full max-w-md rounded-lg border border-[var(--border)] bg-[var(--surface)] p-6 sm:p-8">
+        <div className="flex items-center gap-2">
+          <span className="inline-block h-3 w-3 rounded-sm bg-[var(--beetroot)]" />
+          <span className="font-heading text-base font-bold text-[var(--ink)]">
             Twiggy Genie
           </span>
-          <h1 className="mt-3 text-2xl font-bold text-neutral-900">Welcome back</h1>
-          <p className="mt-1 text-sm text-neutral-600">
-            Sign in to order safely with your dietary &amp; allergy guardrails.
-          </p>
         </div>
 
+        <h1 className="mt-4 font-heading text-2xl font-bold text-[var(--ink)]">
+          Sign in to order
+        </h1>
+        <p className="mt-1 text-sm text-[var(--ink-muted)]">
+          Your diet and allergen guardrails stay active on every order.
+        </p>
+
         {error && (
-          <div className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+          <div className="mt-4 rounded-md border border-[var(--danger)]/40 bg-[var(--danger-soft)] p-3 text-sm text-[var(--danger)]">
             {error}
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           <div>
-            <label className="block text-sm font-medium text-neutral-700">Email</label>
+            <label
+              htmlFor="login-email"
+              className="block text-sm font-medium text-[var(--ink)]"
+            >
+              Email
+            </label>
             <input
+              id="login-email"
               type="email"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="you@example.com"
-              className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none"
+              className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)]"
             />
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-neutral-700">Password</label>
+            <label
+              htmlFor="login-password"
+              className="block text-sm font-medium text-[var(--ink)]"
+            >
+              Password
+            </label>
             <input
+              id="login-password"
               type="password"
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
-              className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none"
+              className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--ink)]"
             />
           </div>
 
           <button
             type="submit"
             disabled={loading}
-            className="w-full rounded-lg bg-orange-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-orange-700 disabled:opacity-50"
+            className="w-full rounded-md bg-[var(--beetroot)] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[var(--beetroot-hover)] disabled:opacity-50"
           >
             {loading ? "Signing in..." : "Sign in"}
           </button>
         </form>
 
-        <p className="mt-6 text-center text-sm text-neutral-600">
+        <p className="mt-6 text-center text-sm text-[var(--ink-muted)]">
           New to Twiggy Genie?{" "}
-          <Link href="/signup" className="font-semibold text-orange-600 hover:underline">
+          <Link href="/signup" className="font-semibold text-[var(--beetroot)] hover:underline">
             Create an account
           </Link>
         </p>
