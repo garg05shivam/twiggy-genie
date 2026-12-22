@@ -1,12 +1,59 @@
 @import "tailwindcss";
 
 :root {
-  --background: #fafafa;
-  --foreground: #171717;
+  --bg: #FAF8FA;
+  --surface: #FFFFFF;
+  --surface-muted: #F3EEF2;
+  --ink: #211A1E;
+  --ink-muted: #62565D;
+  --border: #E5DCE2;
+  --beetroot: #6E1E4A;
+  --beetroot-hover: #58173B;
+  --beetroot-soft: #F7EDF3;
+  --marigold: #F2A900;
+  --marigold-soft: #FEF7E6;
+  --leaf: #1F7A4D;
+  --leaf-soft: #EAF5EF;
+  --danger: #B42318;
+  --danger-soft: #FEF3F2;
+}
+
+.dark {
+  --bg: #151013;
+  --surface: #1F181C;
+  --surface-muted: #2A2126;
+  --ink: #F5EFF3;
+  --ink-muted: #B6A8B0;
+  --border: #382C33;
+  --beetroot: #B84A84;
+  --beetroot-hover: #C95B95;
+  --beetroot-soft: #311927;
+  --marigold: #F2A900;
+  --marigold-soft: #2E2309;
+  --leaf: #34A86D;
+  --leaf-soft: #132C1F;
+  --danger: #F04438;
+  --danger-soft: #2F1517;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background-color: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-body), system-ui, -apple-system, sans-serif;
+}
+
+h1, h2, h3, h4, .font-heading {
+  font-family: var(--font-heading), system-ui, -apple-system, sans-serif;
+}
+
+*:focus-visible {
+  outline: 2px solid var(--beetroot);
+  outline-offset: 2px;
+}
+
+.bill-edge-top {
+  background-image: radial-gradient(circle at 6px 0, var(--bg) 4px, transparent 4.5px);
+  background-size: 12px 6px;
+  background-repeat: repeat-x;
+  height: 6px;
 }

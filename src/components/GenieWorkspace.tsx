@@ -4,23 +4,28 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Clock,
   LogOut,
+  Menu,
   MessageSquarePlus,
   Mic,
   MicOff,
-  Package,
+  Minus,
+  Moon,
+  Plus,
+  Receipt,
   Send,
-  ShoppingBag,
+  Star,
+  Sun,
   Trash2,
   User,
   Volume2,
   VolumeX,
-  Wrench,
-  XCircle,
+  X,
 } from "lucide-react";
+import { DietaryMark, SpiceIndicator } from "./FoodSymbols";
 
 interface UserSummary {
   id: string;
@@ -55,15 +60,18 @@ interface ConversationRow {
   updatedAt: string;
 }
 
+interface CartItemRow {
+  dish_id: string;
+  name: string;
+  quantity: number;
+  unit_price: number;
+  line_total: number;
+  veg_type?: string;
+}
+
 interface CartData {
   restaurant: { id: string; name: string; cuisine: string } | null;
-  items: Array<{
-    dish_id: string;
-    name: string;
-    quantity: number;
-    unit_price: number;
-    line_total: number;
-  }>;
+  items: CartItemRow[];
   subtotal: number;
   eta_minutes: number | null;
   effective_allergens: string[];
@@ -80,15 +88,103 @@ interface OrderRow {
   eta_minutes: number;
   delivery_address: string;
   placed_at: string;
-  items: Array<{ dishId: string; name: string; quantity: number; price: number }>;
+  items: Array<{ dishId: string; name: string; quantity: number; price: number; vegType?: string }>;
 }
 
-const QUICK_PROMPTS = [
-  "Order something spicy under ₹300 that arrives in 30 minutes",
+interface CompactDishRow {
+  id: string;
+  name: string;
+  restaurantName: string;
+  vegType: string;
+  price: number;
+  etaMinutes: number;
+  rating: number;
+  spiceLevel: number;
+}
+
+const EXAMPLE_ORDERS = [
+  "Spicy veg khana ₹300 ke andar, 30 min mein chahiye",
+  "Order something spicy under ₹300 in 30 mins, no peanuts",
   "Get me a light Jain lunch",
   "Show me my usual order",
-  "Chicken biryani for two",
 ];
+
+const ORDER_STEPS = [
+  { key: "PLACED", label: "Placed" },
+  { key: "ACCEPTED", label: "Accepted" },
+  { key: "PREPARING", label: "Preparing" },
+  { key: "OUT_FOR_DELIVERY", label: "On the way" },
+  { key: "DELIVERED", label: "Delivered" },
+] as const;
+
+function formatToolStepLabel(trace: ToolTrace): string {
+  const sec = ((trace.durationMs ?? 0) / 1000).toFixed(1);
+  const verbMap: Record<string, string> = {
+    search_restaurants: "Searched dishes",
+    get_menu: "Checked menu",
+    add_to_cart: "Updated bill",
+    view_cart: "Checked bill",
+    preview_order: "Prepared bill preview",
+    place_order: "Placed order",
+    track_order: "Checked order status",
+    cancel_order: "Cancelled order",
+  };
+  const label = verbMap[trace.name] || trace.name;
+  return trace.isError ? `${label} (blocked), ${sec} s` : `${label}, ${sec} s`;
+}
+
+function extractCompactDishes(traces: ToolTrace[]): CompactDishRow[] {
+  const rows: CompactDishRow[] = [];
+  const seen = new Set<string>();
+
+  for (const t of traces) {
+    if (t.isError || !t.result || typeof t.result !== "object") continue;
+    const res = t.result as Record<string, unknown>;
+
+    if (t.name === "search_restaurants" && Array.isArray(res.restaurants)) {
+      for (const r of res.restaurants as Array<Record<string, unknown>>) {
+        const rName = String(r.name ?? "");
+        const dishes = Array.isArray(r.matching_dishes)
+          ? (r.matching_dishes as Array<Record<string, unknown>>)
+          : [];
+        for (const d of dishes.slice(0, 2)) {
+          const id = String(d.id ?? "");
+          if (!id || seen.has(id)) continue;
+          seen.add(id);
+          rows.push({
+            id,
+            name: String(d.name ?? ""),
+            restaurantName: rName,
+            vegType: String(d.veg_type ?? "veg"),
+            price: Number(d.price ?? 0),
+            etaMinutes: Number(d.eta_minutes ?? 0),
+            rating: Number(d.rating ?? 0),
+            spiceLevel: Number(d.spice_level ?? 1),
+          });
+        }
+      }
+    } else if (t.name === "get_menu" && Array.isArray(res.dishes)) {
+      const rName = String((res.restaurant as Record<string, unknown> | undefined)?.name ?? "");
+      for (const d of (res.dishes as Array<Record<string, unknown>>).slice(0, 6)) {
+        const id = String(d.id ?? "");
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        rows.push({
+          id,
+          name: String(d.name ?? ""),
+          restaurantName: rName,
+          vegType: String(d.veg_type ?? "veg"),
+          price: Number(d.price ?? 0),
+          etaMinutes: Number(d.eta_minutes ?? 0),
+          rating: Number(d.rating ?? 0),
+          spiceLevel: Number(d.spice_level ?? 1),
+        });
+      }
+    }
+  }
+
+  return rows.slice(0, 6);
+}
 
 function extractPendingPreview(messages: ChatMessage[]) {
   const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
@@ -102,7 +198,6 @@ function extractPendingPreview(messages: ChatMessage[]) {
   const r = previewTrace.result as Record<string, unknown>;
   if (typeof r.confirmation_id !== "string") return null;
 
-  // Check if already placed in the same or later trace
   const alreadyPlaced = lastAssistant.toolTraces.some(
     (t) => t.name === "place_order" && !t.isError
   );
@@ -113,6 +208,58 @@ function extractPendingPreview(messages: ChatMessage[]) {
     requiresExtraConfirmation: Boolean(r.requires_extra_confirmation),
     totalAmount: Number(r.total_amount ?? 0),
   };
+}
+
+function OrderProgressLine({ status }: { status: string }) {
+  if (status === "CANCELLED") {
+    return (
+      <div className="mt-2 rounded border border-[var(--danger)]/30 bg-[var(--danger-soft)] px-2.5 py-1.5 text-xs font-medium text-[var(--danger)]">
+        Order cancelled
+      </div>
+    );
+  }
+
+  const activeIdx = ORDER_STEPS.findIndex((s) => s.key === status);
+  const currentIdx = activeIdx === -1 ? 0 : activeIdx;
+
+  return (
+    <div className="mt-3" aria-label={`Order status: ${ORDER_STEPS[currentIdx].label}`}>
+      <div className="flex items-center">
+        {ORDER_STEPS.map((step, idx) => {
+          const done = idx <= currentIdx;
+          const isLast = idx === ORDER_STEPS.length - 1;
+          return (
+            <div key={step.key} className={`flex items-center ${isLast ? "" : "flex-1"}`}>
+              <span
+                className={`h-2.5 w-2.5 shrink-0 rounded-full border-2 ${
+                  done
+                    ? "border-[var(--leaf)] bg-[var(--leaf)]"
+                    : "border-[var(--border)] bg-[var(--surface)]"
+                }`}
+              />
+              {!isLast && (
+                <span
+                  className={`h-0.5 flex-1 ${
+                    idx < currentIdx ? "bg-[var(--leaf)]" : "bg-[var(--border)]"
+                  }`}
+                />
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <div className="mt-1.5 flex justify-between text-[11px] text-[var(--ink-muted)]">
+        {ORDER_STEPS.map((step, idx) => (
+          <span
+            key={step.key}
+            className={idx === currentIdx ? "font-semibold text-[var(--ink)]" : ""}
+          >
+            {step.label}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 export default function GenieWorkspace({ initialUser }: { initialUser: UserSummary }) {
@@ -126,9 +273,11 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
   const [cart, setCart] = useState<CartData | null>(null);
   const [orders, setOrders] = useState<OrderRow[]>([]);
   const [expandedTraces, setExpandedTraces] = useState<Record<string, boolean>>({});
-  const [mobileTab, setMobileTab] = useState<"chat" | "side">("chat");
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [cartBusyDish, setCartBusyDish] = useState<string | null>(null);
+  const [darkMode, setDarkMode] = useState(false);
 
-  // Voice input & TTS (Phase 10 bonus, works gracefully if supported)
   const [listening, setListening] = useState(false);
   const [speakReplies, setSpeakReplies] = useState(false);
   const speechSupported = useSyncExternalStore(
@@ -144,6 +293,13 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
   );
   const recognitionRef = useRef<{ stop: () => void } | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  // Sync dark mode class on <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    if (darkMode) root.classList.add("dark");
+    else root.classList.remove("dark");
+  }, [darkMode]);
 
   const refreshSideData = useCallback(async () => {
     const [cRes, oRes, convRes] = await Promise.all([
@@ -195,7 +351,6 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, streaming]);
 
-  // SSE live order tracking with reconnect for active orders
   const activeOrderIds = useMemo(
     () =>
       orders
@@ -228,6 +383,7 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
 
   async function loadConversation(id: string) {
     setActiveConvId(id);
+    setMobileNavOpen(false);
     setError(null);
     const res = await fetch(`/api/conversations/${id}`);
     if (res.ok) {
@@ -247,6 +403,30 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
       setMessages([]);
     }
     refreshSideData();
+  }
+
+  async function updateCartQuantity(dishId: string, nextQuantity: number) {
+    setCartBusyDish(dishId);
+    setError(null);
+    try {
+      const res = await fetch("/api/cart", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          dish_id: dishId,
+          quantity: Math.max(0, nextQuantity),
+          mode: nextQuantity <= 0 ? "remove" : "set",
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error?.message || "Could not update bill.");
+      } else {
+        setCart(data.cart);
+      }
+    } finally {
+      setCartBusyDish(null);
+    }
   }
 
   async function sendMessage(
@@ -422,217 +602,116 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
   }
 
   const pendingPreview = extractPendingPreview(messages);
+  const totalCartItems = cart?.items.reduce((s, i) => s + i.quantity, 0) ?? 0;
 
-  return (
-    <div className="flex h-screen flex-col bg-neutral-50">
-      {/* Header */}
-      <header className="flex items-center justify-between border-b border-neutral-200 bg-white px-4 py-3">
-        <div className="flex items-center gap-3">
-          <span className="rounded-lg bg-orange-600 px-2.5 py-1 text-sm font-bold text-white">
-            Twiggy Genie
-          </span>
-          <div className="hidden items-center gap-2 text-xs text-neutral-600 sm:flex">
-            <span className="rounded-full bg-neutral-100 px-2.5 py-0.5 font-medium">
-              {initialUser.city}
-            </span>
-            <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 font-medium text-emerald-700">
-              {initialUser.diet}
-            </span>
-            {initialUser.allergens.length > 0 && (
-              <span className="rounded-full bg-red-50 px-2.5 py-0.5 font-medium text-red-700">
-                No {initialUser.allergens.join(", ")}
+  const billAndOrdersPanel = (
+    <div className="flex flex-col gap-5">
+      {/* Signature Restaurant Bill Cart */}
+      <div className="overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface)] shadow-xs">
+        <div className="bill-edge-top" />
+        <div className="border-b border-dashed border-[var(--border)] px-4 py-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Receipt className="h-4 w-4 text-[var(--beetroot)]" />
+              <h2 className="font-heading text-base font-semibold text-[var(--ink)]">
+                Your bill
+              </h2>
+            </div>
+            {cart?.eta_minutes && (
+              <span className="inline-flex items-center gap-1 rounded bg-[var(--marigold-soft)] px-2 py-0.5 text-xs font-medium text-[var(--ink)]">
+                <Clock className="h-3 w-3 text-[var(--marigold)]" />
+                {cart.eta_minutes} min
               </span>
             )}
           </div>
+          {cart?.restaurant && (
+            <p className="mt-1 text-xs text-[var(--ink-muted)]">
+              {cart.restaurant.name} · {cart.restaurant.cuisine}
+            </p>
+          )}
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setMobileTab(mobileTab === "chat" ? "side" : "chat")}
-            className="rounded-lg border border-neutral-200 px-2.5 py-1.5 text-xs font-medium lg:hidden"
-          >
-            {mobileTab === "chat"
-              ? `Cart (${cart?.items.length ?? 0}) & Orders`
-              : "Back to Chat"}
-          </button>
-          <button
-            type="button"
-            onClick={() => setSpeakReplies((s) => !s)}
-            title="Toggle spoken replies"
-            className={`rounded-lg border p-2 text-xs ${
-              speakReplies
-                ? "border-orange-300 bg-orange-50 text-orange-700"
-                : "border-neutral-200 text-neutral-600"
-            }`}
-          >
-            {speakReplies ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
-          </button>
-          <Link
-            href="/profile"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-50"
-          >
-            <User className="h-3.5 w-3.5" /> Profile
-          </Link>
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="inline-flex items-center gap-1 rounded-lg border border-neutral-200 px-2.5 py-1.5 text-xs font-medium text-neutral-600 hover:bg-neutral-50"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      </header>
-
-      {/* Main 3-column body */}
-      <div className="flex min-h-0 flex-1">
-        {/* Conversations sidebar */}
-        <aside className="hidden w-60 flex-col border-r border-neutral-200 bg-white p-3 md:flex">
-          <button
-            type="button"
-            onClick={() => {
-              setActiveConvId(null);
-              setMessages([]);
-              setError(null);
-            }}
-            className="flex items-center justify-center gap-2 rounded-lg bg-neutral-900 px-3 py-2 text-xs font-semibold text-white hover:bg-neutral-800"
-          >
-            <MessageSquarePlus className="h-4 w-4" /> New Chat
-          </button>
-
-          <div className="mt-4 flex-1 space-y-1 overflow-y-auto">
-            {conversations.map((c) => (
-              <div
-                key={c.id}
-                className={`group flex items-center justify-between rounded-lg px-2.5 py-2 text-xs ${
-                  activeConvId === c.id
-                    ? "bg-orange-50 font-semibold text-orange-800"
-                    : "text-neutral-700 hover:bg-neutral-100"
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() => loadConversation(c.id)}
-                  className="flex-1 truncate text-left"
-                >
-                  {c.title}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => deleteConversation(c.id)}
-                  className="ml-1 hidden text-neutral-400 hover:text-red-600 group-hover:block"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            ))}
-          </div>
-        </aside>
-
-        {/* Chat area */}
-        <section
-          className={`flex min-w-0 flex-1 flex-col ${
-            mobileTab === "chat" ? "flex" : "hidden lg:flex"
-          }`}
-        >
-          <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-6">
-            {messages.length === 0 && (
-              <div className="mx-auto mt-10 max-w-xl rounded-2xl border border-neutral-200 bg-white p-6 text-center shadow-sm">
-                <h2 className="text-lg font-bold text-neutral-900">
-                  Hi {initialUser.name}, what are you craving?
-                </h2>
-                <p className="mt-1 text-sm text-neutral-600">
-                  I search safe dishes in {initialUser.city} for your{" "}
-                  <span className="font-medium">{initialUser.diet}</span> profile and always
-                  preview before ordering.
-                </p>
-                <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  {QUICK_PROMPTS.map((q) => (
-                    <button
-                      key={q}
-                      type="button"
-                      onClick={() => sendMessage(q)}
-                      className="rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-left text-xs font-medium text-neutral-700 transition hover:border-orange-300 hover:bg-orange-50"
-                    >
-                      {q}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {messages.map((m) => (
-              <div
-                key={m.id}
-                className={`flex flex-col ${
-                  m.role === "user" ? "items-end" : "items-start"
-                }`}
-              >
-                <div
-                  className={`max-w-2xl rounded-2xl px-4 py-3 text-sm whitespace-pre-wrap ${
-                    m.role === "user"
-                      ? "bg-orange-600 text-white"
-                      : "border border-neutral-200 bg-white text-neutral-900 shadow-xs"
-                  }`}
-                >
-                  {m.content || (streaming && m.role === "assistant" ? "Thinking..." : "")}
-                </div>
-
-                {m.role === "assistant" && m.toolTraces.length > 0 && (
-                  <div className="mt-1.5 w-full max-w-2xl">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setExpandedTraces((prev) => ({ ...prev, [m.id]: !prev[m.id] }))
-                      }
-                      className="inline-flex items-center gap-1.5 rounded-md bg-neutral-100 px-2.5 py-1 text-[11px] font-medium text-neutral-600 hover:bg-neutral-200"
-                    >
-                      <Wrench className="h-3 w-3" />
-                      {m.toolTraces.length} MCP tool call{m.toolTraces.length > 1 ? "s" : ""}
-                      {expandedTraces[m.id] ? (
-                        <ChevronDown className="h-3 w-3" />
-                      ) : (
-                        <ChevronRight className="h-3 w-3" />
-                      )}
-                    </button>
-
-                    {expandedTraces[m.id] && (
-                      <div className="mt-1.5 space-y-1.5 rounded-xl border border-neutral-200 bg-neutral-50 p-2.5 text-xs">
-                        {m.toolTraces.map((t, idx) => (
-                          <div
-                            key={`${t.toolCallId}-${idx}`}
-                            className="rounded-lg border border-neutral-200 bg-white p-2"
-                          >
-                            <div className="flex items-center justify-between font-mono text-[11px]">
-                              <span
-                                className={`font-semibold ${
-                                  t.isError ? "text-red-600" : "text-emerald-700"
-                                }`}
-                              >
-                                {t.name}
-                              </span>
-                              <span className="text-neutral-400">{t.durationMs ?? 0}ms</span>
-                            </div>
-                            <pre className="mt-1 max-h-24 overflow-auto text-[11px] text-neutral-600">
-                              Args: {JSON.stringify(t.args)}
-                            </pre>
-                            <pre className="mt-1 max-h-28 overflow-auto text-[11px] text-neutral-500">
-                              Result: {JSON.stringify(t.result)}
-                            </pre>
-                          </div>
-                        ))}
+        <div className="px-4 py-3">
+          {!cart || cart.items.length === 0 ? (
+            <p className="py-4 text-center text-sm text-[var(--ink-muted)]">
+              Your bill is empty. Ask Twiggy Genie to add dishes.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              <div className="divide-y divide-dashed divide-[var(--border)]">
+                {cart.items.map((item) => (
+                  <div
+                    key={item.dish_id}
+                    className="flex items-center justify-between gap-2 py-2 text-sm"
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <DietaryMark vegType={item.veg_type ?? "veg"} size={13} />
+                      <div className="min-w-0">
+                        <div className="truncate font-medium text-[var(--ink)]">
+                          {item.name}
+                        </div>
+                        <div className="text-xs text-[var(--ink-muted)]">
+                          ₹{item.unit_price} each
+                        </div>
                       </div>
-                    )}
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-2">
+                      <div className="inline-flex items-center rounded border border-[var(--border)] bg-[var(--surface-muted)]">
+                        <button
+                          type="button"
+                          disabled={cartBusyDish === item.dish_id}
+                          onClick={() => updateCartQuantity(item.dish_id, item.quantity - 1)}
+                          aria-label={`Decrease ${item.name} quantity`}
+                          className="p-1 text-[var(--ink)] hover:bg-[var(--border)]/50 disabled:opacity-40"
+                        >
+                          <Minus className="h-3 w-3" />
+                        </button>
+                        <span className="min-w-[1.5rem] text-center text-xs font-semibold tabular-nums">
+                          {item.quantity}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={cartBusyDish === item.dish_id}
+                          onClick={() => updateCartQuantity(item.dish_id, item.quantity + 1)}
+                          aria-label={`Increase ${item.name} quantity`}
+                          className="p-1 text-[var(--ink)] hover:bg-[var(--border)]/50 disabled:opacity-40"
+                        >
+                          <Plus className="h-3 w-3" />
+                        </button>
+                      </div>
+                      <span className="w-12 text-right font-semibold tabular-nums text-[var(--ink)]">
+                        ₹{item.line_total}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="border-t border-dashed border-[var(--border)] pt-3 text-sm">
+                <div className="flex justify-between text-xs text-[var(--ink-muted)]">
+                  <span>Deliver to</span>
+                  <span className="max-w-[170px] truncate text-right">
+                    {cart.delivery_address}
+                  </span>
+                </div>
+                {cart.max_total && (
+                  <div className="mt-1 flex justify-between text-xs text-[var(--ink-muted)]">
+                    <span>Budget cap</span>
+                    <span>₹{cart.max_total}</span>
                   </div>
                 )}
+                <div className="mt-2 flex items-baseline justify-between font-heading text-base font-bold text-[var(--ink)]">
+                  <span>Total</span>
+                  <span className="tabular-nums">₹{cart.subtotal}</span>
+                </div>
               </div>
-            ))}
 
-            {pendingPreview && !streaming && (
-              <div className="flex items-center gap-2">
+              {pendingPreview && !streaming && (
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    setMobileSheetOpen(false);
                     sendMessage(
                       pendingPreview.requiresExtraConfirmation
                         ? "Yes, I confirm this high-value order"
@@ -641,20 +720,333 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
                         confirmationId: pendingPreview.confirmationId,
                         acknowledgeHighValue: pendingPreview.requiresExtraConfirmation,
                       }
-                    )
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700"
+                    );
+                  }}
+                  className="w-full rounded-md bg-[var(--beetroot)] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[var(--beetroot-hover)]"
                 >
-                  <CheckCircle2 className="h-4 w-4" />
                   {pendingPreview.requiresExtraConfirmation
-                    ? `Confirm High-Value Order (₹${pendingPreview.totalAmount})`
-                    : `Confirm Order (₹${pendingPreview.totalAmount})`}
+                    ? `Confirm high-value order · ₹${pendingPreview.totalAmount}`
+                    : `Confirm order · ₹${pendingPreview.totalAmount}`}
                 </button>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Live Orders with 5-Step Progress Line */}
+      <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4">
+        <h2 className="font-heading text-base font-semibold text-[var(--ink)]">
+          Recent orders
+        </h2>
+
+        {orders.length === 0 ? (
+          <p className="mt-3 text-sm text-[var(--ink-muted)]">No orders placed yet.</p>
+        ) : (
+          <div className="mt-3 space-y-4">
+            {orders.slice(0, 4).map((o) => (
+              <div
+                key={o.order_id}
+                className="border-t border-[var(--border)] pt-3 first:border-t-0 first:pt-0"
+              >
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="font-medium text-sm text-[var(--ink)]">
+                    {o.restaurant_name}
+                  </span>
+                  <span className="text-xs font-semibold tabular-nums text-[var(--ink)]">
+                    ₹{o.total_amount}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
+                  {o.items.map((i) => `${i.quantity}× ${i.name}`).join(", ")}
+                </p>
+
+                <OrderProgressLine status={o.status} />
+
+                {o.can_cancel && (
+                  <button
+                    type="button"
+                    onClick={() => handleCancelOrder(o.order_id)}
+                    className="mt-2.5 rounded border border-[var(--danger)]/40 px-2.5 py-1 text-xs font-medium text-[var(--danger)] hover:bg-[var(--danger-soft)]"
+                  >
+                    Cancel order
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="flex h-screen flex-col bg-[var(--bg)] text-[var(--ink)]">
+      {/* Header */}
+      <header className="flex items-center justify-between border-b border-[var(--border)] bg-[var(--surface)] px-4 py-2.5">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen((v) => !v)}
+            aria-label="Toggle chat history"
+            className="rounded p-1.5 text-[var(--ink-muted)] hover:bg-[var(--surface-muted)] md:hidden"
+          >
+            <Menu className="h-5 w-5" />
+          </button>
+          <Link href="/" className="flex items-center gap-2">
+            <span className="inline-block h-3 w-3 rounded-sm bg-[var(--beetroot)]" />
+            <span className="font-heading text-lg font-bold tracking-tight text-[var(--ink)]">
+              Twiggy Genie
+            </span>
+          </Link>
+          <div className="hidden items-center gap-2 text-xs sm:flex">
+            <span className="rounded bg-[var(--surface-muted)] px-2 py-0.5 text-[var(--ink-muted)]">
+              {initialUser.city}
+            </span>
+            <span className="rounded bg-[var(--leaf-soft)] px-2 py-0.5 font-medium text-[var(--leaf)]">
+              {initialUser.diet}
+            </span>
+            {initialUser.allergens.length > 0 && (
+              <span className="rounded bg-[var(--danger-soft)] px-2 py-0.5 font-medium text-[var(--danger)]">
+                No {initialUser.allergens.join(", ")}
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setDarkMode((d) => !d)}
+            aria-label={darkMode ? "Switch to light mode" : "Switch to dark mode"}
+            className="rounded-md border border-[var(--border)] p-1.5 text-[var(--ink-muted)] hover:bg-[var(--surface-muted)]"
+          >
+            {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSpeakReplies((s) => !s)}
+            aria-label={speakReplies ? "Mute spoken replies" : "Speak replies aloud"}
+            className={`rounded-md border p-1.5 ${
+              speakReplies
+                ? "border-[var(--beetroot)] bg-[var(--beetroot-soft)] text-[var(--beetroot)]"
+                : "border-[var(--border)] text-[var(--ink-muted)] hover:bg-[var(--surface-muted)]"
+            }`}
+          >
+            {speakReplies ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+          </button>
+          <Link
+            href="/profile"
+            className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+          >
+            <User className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Profile</span>
+          </Link>
+          <button
+            type="button"
+            onClick={handleLogout}
+            aria-label="Sign out"
+            className="rounded-md border border-[var(--border)] p-1.5 text-[var(--ink-muted)] hover:bg-[var(--surface-muted)]"
+          >
+            <LogOut className="h-4 w-4" />
+          </button>
+        </div>
+      </header>
+
+      {/* Main layout */}
+      <div className="relative flex min-h-0 flex-1">
+        {/* Conversations sidebar (desktop + mobile drawer) */}
+        <aside
+          className={`${
+            mobileNavOpen ? "absolute inset-y-0 left-0 z-30 flex" : "hidden"
+          } w-60 flex-col border-r border-[var(--border)] bg-[var(--surface)] p-3 md:static md:flex`}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setActiveConvId(null);
+              setMessages([]);
+              setError(null);
+              setMobileNavOpen(false);
+            }}
+            className="flex items-center justify-center gap-2 rounded-md bg-[var(--beetroot)] px-3 py-2 text-sm font-medium text-white hover:bg-[var(--beetroot-hover)]"
+          >
+            <MessageSquarePlus className="h-4 w-4" /> New order chat
+          </button>
+
+          <div className="mt-4 flex-1 space-y-1 overflow-y-auto">
+            {conversations.length === 0 ? (
+              <p className="px-2 py-4 text-xs text-[var(--ink-muted)]">No past chats yet.</p>
+            ) : (
+              conversations.map((c) => (
+                <div
+                  key={c.id}
+                  className={`group flex items-center justify-between rounded-md px-2.5 py-2 text-xs ${
+                    activeConvId === c.id
+                      ? "bg-[var(--beetroot-soft)] font-semibold text-[var(--beetroot)]"
+                      : "text-[var(--ink-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--ink)]"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => loadConversation(c.id)}
+                    className="flex-1 truncate text-left"
+                  >
+                    {c.title}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => deleteConversation(c.id)}
+                    aria-label={`Delete ${c.title}`}
+                    className="ml-1 hidden text-[var(--ink-muted)] hover:text-[var(--danger)] group-hover:block"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </aside>
+
+        {/* Chat column */}
+        <main className="flex min-w-0 flex-1 flex-col">
+          <div className="flex-1 space-y-5 overflow-y-auto px-4 py-5 pb-24 sm:px-6 lg:pb-6">
+            {messages.length === 0 && (
+              <div className="mx-auto mt-6 max-w-xl">
+                <h1 className="font-heading text-2xl font-bold text-[var(--ink)]">
+                  What would you like to eat, {initialUser.name}?
+                </h1>
+                <p className="mt-1 text-sm text-[var(--ink-muted)]">
+                  Searching {initialUser.city} with your {initialUser.diet} preferences
+                  {initialUser.allergens.length > 0
+                    ? ` (excluding ${initialUser.allergens.join(", ")})`
+                    : ""}
+                  .
+                </p>
+
+                <div className="mt-5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  {EXAMPLE_ORDERS.map((prompt) => (
+                    <button
+                      key={prompt}
+                      type="button"
+                      onClick={() => sendMessage(prompt)}
+                      className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3.5 text-left text-sm text-[var(--ink)] transition hover:border-[var(--beetroot)] hover:bg-[var(--beetroot-soft)]/40"
+                    >
+                      {prompt}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
 
+            {messages.map((m) => {
+              const dishRows =
+                m.role === "assistant" ? extractCompactDishes(m.toolTraces) : [];
+
+              return (
+                <div
+                  key={m.id}
+                  className={`mx-auto flex max-w-2xl flex-col ${
+                    m.role === "user" ? "items-end" : "items-start"
+                  }`}
+                >
+                  <div
+                    className={`rounded-lg px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap ${
+                      m.role === "user"
+                        ? "max-w-[85%] bg-[var(--beetroot)] text-white"
+                        : "w-full border border-[var(--border)] bg-[var(--surface)] text-[var(--ink)]"
+                    }`}
+                  >
+                    {m.content ||
+                      (streaming && m.role === "assistant" ? "Checking kitchens..." : "")}
+
+                    {/* Compact Dish Rows from search/menu tool calls */}
+                    {dishRows.length > 0 && (
+                      <div className="mt-3 divide-y divide-[var(--border)] rounded-md border border-[var(--border)] bg-[var(--bg)]">
+                        {dishRows.map((dish) => (
+                          <div
+                            key={dish.id}
+                            className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
+                          >
+                            <div className="flex min-w-0 items-center gap-2">
+                              <DietaryMark vegType={dish.vegType} size={13} />
+                              <div className="min-w-0">
+                                <div className="truncate font-semibold text-[var(--ink)]">
+                                  {dish.name}
+                                </div>
+                                <div className="truncate text-[var(--ink-muted)]">
+                                  {dish.restaurantName}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex shrink-0 items-center gap-3 text-[var(--ink-muted)]">
+                              <SpiceIndicator level={dish.spiceLevel} />
+                              <span className="inline-flex items-center gap-0.5">
+                                <Star className="h-3 w-3 fill-[var(--marigold)] text-[var(--marigold)]" />
+                                {dish.rating.toFixed(1)}
+                              </span>
+                              <span>{dish.etaMinutes} min</span>
+                              <span className="font-semibold tabular-nums text-[var(--ink)]">
+                                ₹{dish.price}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Readable Tool Steps */}
+                  {m.role === "assistant" && m.toolTraces.length > 0 && (
+                    <div className="mt-1.5 w-full space-y-1">
+                      {m.toolTraces.map((t, idx) => {
+                        const traceKey = `${m.id}-${t.toolCallId}-${idx}`;
+                        const open = Boolean(expandedTraces[traceKey]);
+                        return (
+                          <div key={traceKey} className="text-xs">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedTraces((prev) => ({
+                                  ...prev,
+                                  [traceKey]: !prev[traceKey],
+                                }))
+                              }
+                              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs ${
+                                t.isError
+                                  ? "bg-[var(--danger-soft)] text-[var(--danger)]"
+                                  : "text-[var(--ink-muted)] hover:bg-[var(--surface-muted)]"
+                              }`}
+                            >
+                              {open ? (
+                                <ChevronDown className="h-3 w-3" />
+                              ) : (
+                                <ChevronRight className="h-3 w-3" />
+                              )}
+                              <span>{formatToolStepLabel(t)}</span>
+                            </button>
+                            {open && (
+                              <div className="mt-1 rounded border border-[var(--border)] bg-[var(--surface)] p-2 font-mono text-[11px] text-[var(--ink-muted)]">
+                                <div className="overflow-x-auto">
+                                  Args: {JSON.stringify(t.args)}
+                                </div>
+                                <div className="mt-1 max-h-28 overflow-auto">
+                                  Result: {JSON.stringify(t.result)}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
             {error && (
-              <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+              <div className="mx-auto max-w-2xl rounded-md border border-[var(--danger)]/40 bg-[var(--danger-soft)] p-3 text-sm text-[var(--danger)]">
                 {error}
               </div>
             )}
@@ -668,18 +1060,18 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
               e.preventDefault();
               sendMessage(input);
             }}
-            className="border-t border-neutral-200 bg-white p-3 sm:p-4"
+            className="border-t border-[var(--border)] bg-[var(--surface)] p-3 sm:px-6"
           >
-            <div className="mx-auto flex max-w-3xl items-center gap-2">
+            <div className="mx-auto flex max-w-2xl items-center gap-2">
               {speechSupported && (
                 <button
                   type="button"
                   onClick={toggleVoiceInput}
-                  title="Voice input"
-                  className={`rounded-xl border p-2.5 transition ${
+                  aria-label={listening ? "Stop voice input" : "Start voice input"}
+                  className={`rounded-md border p-2.5 ${
                     listening
-                      ? "border-red-500 bg-red-50 text-red-600"
-                      : "border-neutral-300 text-neutral-600 hover:bg-neutral-50"
+                      ? "border-[var(--danger)] bg-[var(--danger-soft)] text-[var(--danger)]"
+                      : "border-[var(--border)] text-[var(--ink-muted)] hover:bg-[var(--surface-muted)]"
                   }`}
                 >
                   {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
@@ -689,113 +1081,71 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 disabled={streaming}
-                placeholder="Ask Genie (English or Hinglish)..."
-                className="flex-1 rounded-xl border border-neutral-300 px-4 py-2.5 text-sm focus:border-orange-500 focus:outline-none disabled:bg-neutral-100"
+                placeholder="Tell Genie what you want (English or Hinglish)..."
+                className="flex-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)] disabled:opacity-60"
               />
               <button
                 type="submit"
                 disabled={streaming || !input.trim()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-orange-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-orange-700 disabled:opacity-50"
+                aria-label="Send message"
+                className="inline-flex items-center gap-1.5 rounded-md bg-[var(--beetroot)] px-4 py-2.5 text-sm font-medium text-white hover:bg-[var(--beetroot-hover)] disabled:opacity-50"
               >
                 <Send className="h-4 w-4" />
               </button>
             </div>
           </form>
-        </section>
+        </main>
 
-        {/* Right Panel: Live Cart + Live SSE Order Tracker */}
-        <aside
-          className={`w-full flex-col gap-4 overflow-y-auto border-l border-neutral-200 bg-white p-4 lg:flex lg:w-88 ${
-            mobileTab === "side" ? "flex" : "hidden"
-          }`}
-        >
-          {/* Live Cart */}
-          <div className="rounded-xl border border-neutral-200 p-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 font-semibold text-neutral-900">
-                <ShoppingBag className="h-4 w-4 text-orange-600" /> Live Cart
-              </div>
-              {cart?.eta_minutes && (
-                <span className="rounded-full bg-orange-50 px-2 py-0.5 text-xs font-medium text-orange-700">
-                  ~{cart.eta_minutes} min
-                </span>
-              )}
-            </div>
-
-            {!cart || cart.items.length === 0 ? (
-              <p className="mt-3 text-xs text-neutral-500">Your cart is empty.</p>
-            ) : (
-              <div className="mt-3 space-y-2 text-xs">
-                <div className="font-medium text-neutral-800">{cart.restaurant?.name}</div>
-                <div className="divide-y divide-neutral-100">
-                  {cart.items.map((item) => (
-                    <div key={item.dish_id} className="flex justify-between py-1.5">
-                      <span>
-                        {item.quantity}x {item.name}
-                      </span>
-                      <span className="font-medium">₹{item.line_total}</span>
-                    </div>
-                  ))}
-                </div>
-                <div className="flex justify-between border-t border-neutral-200 pt-2 font-bold text-neutral-900">
-                  <span>Subtotal</span>
-                  <span>₹{cart.subtotal}</span>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Live Orders */}
-          <div className="rounded-xl border border-neutral-200 p-4">
-            <div className="flex items-center gap-2 font-semibold text-neutral-900">
-              <Package className="h-4 w-4 text-orange-600" /> Orders
-            </div>
-
-            {orders.length === 0 ? (
-              <p className="mt-3 text-xs text-neutral-500">No orders placed yet.</p>
-            ) : (
-              <div className="mt-3 space-y-3">
-                {orders.slice(0, 6).map((o) => (
-                  <div
-                    key={o.order_id}
-                    className="rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-xs"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold text-neutral-900">{o.restaurant_name}</span>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                          o.status === "CANCELLED"
-                            ? "bg-red-100 text-red-700"
-                            : o.status === "DELIVERED"
-                              ? "bg-emerald-100 text-emerald-700"
-                              : "bg-amber-100 text-amber-800"
-                        }`}
-                      >
-                        {o.status}
-                      </span>
-                    </div>
-                    <div className="mt-1 text-neutral-600">
-                      ₹{o.total_amount} • ETA {o.eta_minutes} min
-                    </div>
-                    <div className="mt-1 text-[11px] text-neutral-500">
-                      {o.items.map((i) => `${i.quantity}x ${i.name}`).join(", ")}
-                    </div>
-                    {o.can_cancel && (
-                      <button
-                        type="button"
-                        onClick={() => handleCancelOrder(o.order_id)}
-                        className="mt-2 inline-flex items-center gap-1 rounded-md border border-red-200 bg-white px-2 py-1 text-[11px] font-medium text-red-600 hover:bg-red-50"
-                      >
-                        <XCircle className="h-3 w-3" /> Cancel Order
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+        {/* Desktop Right Sidebar: Restaurant Bill + Order Progress */}
+        <aside className="hidden w-88 shrink-0 overflow-y-auto border-l border-[var(--border)] bg-[var(--bg)] p-4 lg:block">
+          {billAndOrdersPanel}
         </aside>
       </div>
+
+      {/* Mobile (360px+) Sticky Bill Bar & Bottom Sheet */}
+      <div className="border-t border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 lg:hidden">
+        <button
+          type="button"
+          onClick={() => setMobileSheetOpen(true)}
+          className="flex w-full items-center justify-between rounded-md bg-[var(--beetroot)] px-4 py-2 text-sm font-medium text-white"
+        >
+          <span className="inline-flex items-center gap-2">
+            <Receipt className="h-4 w-4" />
+            {totalCartItems > 0
+              ? `${totalCartItems} item${totalCartItems > 1 ? "s" : ""} · ₹${cart?.subtotal ?? 0}`
+              : "View bill & orders"}
+          </span>
+          <span className="text-xs underline">
+            {pendingPreview ? "Confirm ready" : "Open"}
+          </span>
+        </button>
+      </div>
+
+      {mobileSheetOpen && (
+        <div
+          className="fixed inset-0 z-40 flex flex-col justify-end bg-black/50 lg:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Your bill and orders"
+        >
+          <div className="max-h-[85vh] overflow-y-auto rounded-t-2xl bg-[var(--bg)] p-4">
+            <div className="mb-3 flex items-center justify-between">
+              <span className="font-heading text-base font-bold text-[var(--ink)]">
+                Bill &amp; Orders
+              </span>
+              <button
+                type="button"
+                onClick={() => setMobileSheetOpen(false)}
+                aria-label="Close bill"
+                className="rounded p-1 text-[var(--ink-muted)] hover:bg-[var(--surface-muted)]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            {billAndOrdersPanel}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
