@@ -20,7 +20,7 @@ export function getPool(): Pool {
       connectionString: getDatabaseUrl(),
       max: 10,
     });
-    globalForDb.pool.on("error", (err) => {
+    globalForDb.pool.on("error", (err: Error) => {
       console.error("Neon pool idle client error:", err.message);
     });
   }

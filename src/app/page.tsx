@@ -1,8 +1,27 @@
-export default function HomePage() {
+import { redirect } from "next/navigation";
+import { getSessionUser } from "@/lib/auth";
+import GenieWorkspace from "@/components/GenieWorkspace";
+
+export const dynamic = "force-dynamic";
+
+export default async function HomePage() {
+  const user = await getSessionUser();
+  if (!user) {
+    redirect("/login");
+  }
+
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center p-8">
-      <h1 className="text-3xl font-bold tracking-tight">Twiggy Genie</h1>
-      <p className="mt-2 text-neutral-600">AI Food Delivery Concierge — Setup in progress.</p>
-    </main>
+    <GenieWorkspace
+      initialUser={{
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        city: user.city,
+        addressLabel: user.addressLabel,
+        diet: user.diet,
+        allergens: user.allergens,
+        defaultBudget: user.defaultBudget,
+      }}
+    />
   );
 }
