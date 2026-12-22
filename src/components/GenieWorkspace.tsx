@@ -286,6 +286,15 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [cartBusyDish, setCartBusyDish] = useState<string | null>(null);
+  const [billPreview, setBillPreview] = useState<{
+    confirmationId: string;
+    totalAmount: number;
+    etaMinutes: number;
+    requiresExtraConfirmation: boolean;
+    highValueWarned: boolean;
+    warnings: string[];
+  } | null>(null);
+  const [billBusy, setBillBusy] = useState(false);
   const [darkMode, setDarkMode] = useState(false);
 
   const [listening, setListening] = useState(false);
@@ -418,6 +427,7 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
 
   async function updateCartQuantity(dishId: string, nextQuantity: number) {
     setCartBusyDish(dishId);
+    setBillPreview(null);
     setError(null);
     try {
       const res = await fetch("/api/cart", {
@@ -437,6 +447,70 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
       }
     } finally {
       setCartBusyDish(null);
+    }
+  }
+
+  async function handleBillPreview() {
+    setBillBusy(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/orders/preview", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error?.message || "Could not preview order.");
+        return;
+      }
+      setBillPreview({
+        confirmationId: data.confirmation_id,
+        totalAmount: data.total_amount,
+        etaMinutes: data.eta_minutes,
+        requiresExtraConfirmation: Boolean(data.requires_extra_confirmation),
+        highValueWarned: false,
+        warnings: Array.isArray(data.warnings) ? data.warnings : [],
+      });
+    } finally {
+      setBillBusy(false);
+    }
+  }
+
+  async function handleBillConfirm() {
+    if (!billPreview) return;
+    if (billPreview.requiresExtraConfirmation && !billPreview.highValueWarned) {
+      setBillPreview({
+        ...billPreview,
+        highValueWarned: true,
+        warnings: [
+          ...billPreview.warnings,
+          "Order exceeds ₹2,000. Click Confirm again to place your order.",
+        ],
+      });
+      return;
+    }
+
+    setBillBusy(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/orders/place", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          confirmation_id: billPreview.confirmationId,
+          acknowledge_high_value: billPreview.requiresExtraConfirmation,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error?.message || "Could not place order.");
+        if (data.error?.code === "CONFIRMATION_EXPIRED" || data.error?.code === "CONFIRMATION_MISMATCH") {
+          setBillPreview(null);
+        }
+        return;
+      }
+      setBillPreview(null);
+      setMobileSheetOpen(false);
+      await refreshSideData();
+    } finally {
+      setBillBusy(false);
     }
   }
 
@@ -736,7 +810,7 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
                 </div>
               </div>
 
-              {pendingPreview && !streaming && (
+              {pendingPreview && !streaming ? (
                 <button
                   type="button"
                   onClick={() => {
@@ -760,6 +834,35 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
                   pendingPreview.highValueWarningShown
                     ? `Confirm high-value order (> ₹2,000) · ₹${pendingPreview.totalAmount}`
                     : `Confirm order · ₹${pendingPreview.totalAmount}`}
+                </button>
+              ) : billPreview ? (
+                <div className="space-y-2">
+                  {billPreview.warnings.length > 0 && (
+                    <div className="rounded border border-[var(--marigold)] bg-[var(--marigold-soft)] px-2.5 py-1.5 text-xs text-[var(--ink)]">
+                      {billPreview.warnings.join(" ")}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    disabled={billBusy}
+                    onClick={handleBillConfirm}
+                    className="w-full rounded-md bg-[var(--beetroot)] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[var(--beetroot-hover)] disabled:opacity-50"
+                  >
+                    {billBusy
+                      ? "Placing order..."
+                      : billPreview.requiresExtraConfirmation && billPreview.highValueWarned
+                        ? `Confirm high-value order (> ₹2,000) · ₹${billPreview.totalAmount}`
+                        : `Confirm order · ₹${billPreview.totalAmount}`}
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={billBusy || streaming}
+                  onClick={handleBillPreview}
+                  className="w-full rounded-md border border-[var(--beetroot)] bg-[var(--beetroot-soft)] px-4 py-2 text-sm font-semibold text-[var(--beetroot)] transition hover:bg-[var(--beetroot)] hover:text-white disabled:opacity-50"
+                >
+                  {billBusy ? "Preparing preview..." : `Preview order · ₹${cart.subtotal}`}
                 </button>
               )}
             </div>
