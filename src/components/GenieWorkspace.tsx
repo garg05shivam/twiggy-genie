@@ -302,6 +302,7 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
     () => false
   );
   const recognitionRef = useRef<{ stop: () => void } | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
   // Sync dark mode class on <html>
@@ -459,10 +460,15 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
       { id: assistantMsgId, role: "assistant", content: "", toolTraces: [] },
     ]);
 
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const timeoutId = setTimeout(() => controller.abort(), 50000);
+
     try {
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           conversationId: activeConvId ?? undefined,
           message: trimmed,
@@ -479,6 +485,7 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
       const decoder = new TextDecoder();
       let buffer = "";
       const replyChunks: string[] = [];
+      let receivedDoneOrError = false;
 
       while (true) {
         const { done, value } = await reader.read();
@@ -515,6 +522,7 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
               )
             );
           } else if (eventType === "done") {
+            receivedDoneOrError = true;
             const doneText = payload.text || replyChunks.join("");
             if (payload.text) {
               replyChunks.length = 0;
@@ -528,9 +536,14 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
               )
             );
           } else if (eventType === "error") {
+            receivedDoneOrError = true;
             setError(payload.message || "Error generating response");
           }
         }
+      }
+
+      if (!receivedDoneOrError && replyChunks.length === 0) {
+        setError("Response timed out or was interrupted. Please try again.");
       }
 
       const finalReply = replyChunks.join("");
@@ -543,8 +556,14 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
 
       await refreshSideData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to send message");
+      if (err instanceof Error && err.name === "AbortError") {
+        setError("Request stopped or timed out. You can send another message.");
+      } else {
+        setError(err instanceof Error ? err.message : "Failed to send message");
+      }
     } finally {
+      clearTimeout(timeoutId);
+      abortControllerRef.current = null;
       setStreaming(false);
     }
   }
@@ -1094,18 +1113,27 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
               <input
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                disabled={streaming}
                 placeholder="Tell Genie what you want (English or Hinglish)..."
-                className="flex-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)] disabled:opacity-60"
+                className="flex-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)]"
               />
-              <button
-                type="submit"
-                disabled={streaming || !input.trim()}
-                aria-label="Send message"
-                className="inline-flex items-center gap-1.5 rounded-md bg-[var(--beetroot)] px-4 py-2.5 text-sm font-medium text-white hover:bg-[var(--beetroot-hover)] disabled:opacity-50"
-              >
-                <Send className="h-4 w-4" />
-              </button>
+              {streaming ? (
+                <button
+                  type="button"
+                  onClick={() => abortControllerRef.current?.abort()}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-[var(--danger)]/40 bg-[var(--danger-soft)] px-3 py-2.5 text-xs font-semibold text-[var(--danger)]"
+                >
+                  Stop
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={!input.trim()}
+                  aria-label="Send message"
+                  className="inline-flex items-center gap-1.5 rounded-md bg-[var(--beetroot)] px-4 py-2.5 text-sm font-medium text-white hover:bg-[var(--beetroot-hover)] disabled:opacity-50"
+                >
+                  <Send className="h-4 w-4" />
+                </button>
+              )}
             </div>
           </form>
         </main>

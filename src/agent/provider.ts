@@ -45,8 +45,8 @@ export function isRateLimitError(err: unknown): boolean {
 
 export async function withRetry<T>(
   fn: () => Promise<T>,
-  maxAttempts = 5,
-  baseDelayMs = 2000
+  maxAttempts = 3,
+  baseDelayMs = 1000
 ): Promise<T> {
   let lastErr: unknown;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
