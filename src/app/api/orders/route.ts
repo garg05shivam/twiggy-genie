@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
-import { getSessionUser } from "@/lib/auth";
+import { getAuthenticatedUser } from "@/lib/auth";
 import { formatDomainError, listUserOrders } from "@/domain/service";
 
-export async function GET() {
-  const user = await getSessionUser();
+export async function GET(req: Request) {
+  const user = await getAuthenticatedUser(req);
   if (!user) {
     return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
   }

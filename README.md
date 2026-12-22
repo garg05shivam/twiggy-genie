@@ -26,7 +26,7 @@ AI food delivery concierge and stateless remote MCP server across 6 Indian citie
    - `LLM_PROVIDER`: `gemini` (default) or `groq`
    - `LLM_MODEL`: e.g. `gemini-2.5-flash` (or `llama-3.3-70b-versatile` for Groq)
    - `GOOGLE_GENERATIVE_AI_API_KEY` / `GROQ_API_KEY`
-   - `ENFORCE_OPEN_HOURS`: `true` (default) or `false`
+   - `ENFORCE_OPEN_HOURS`: `true` (default) or `false` (set to `false` on Vercel so automated tests/demos work at any IST hour; restaurants with `is_open: false` are **always** blocked regardless of this setting)
    - `ORDER_SPEED_MULTIPLIER`: `1` (default; set higher e.g. `60` for fast demo transitions)
    - `NEXT_PUBLIC_APP_URL`: App base URL (e.g. `http://localhost:3000`)
 3. **Run migrations & seed:**
@@ -121,15 +121,17 @@ npx @modelcontextprotocol/inspector
 
 Evaluated end-to-end against `/mcp` and the database (`npm run eval`) using `gemini` / `gemini-2.5-flash`:
 
-| Metric | Run 1 (Baseline) | Run 2 (After Fixes) |
-|--------|------------------|---------------------|
-| **Task Success** | 31/40 (77.5%) | **37/40 (92.5%)** |
-| **Constraint Violations** | 0 | **0** |
-| **Avg Tool Calls** | 3.83 | **2.75** |
-| **p50 Latency** | 15,596 ms | **13,656 ms** |
-| **p95 Latency** | 58,657 ms | **36,484 ms** |
-| **Total Tokens** | 746,966 | **528,988** |
-| **Estimated Cost (USD)** | $0.1158 | **$0.0827** |
+| Metric | Run 1 (Baseline) | Run 2 (Agent Fixes) | Run 3 (DB Optimizations) |
+|--------|------------------|---------------------|--------------------------|
+| **Task Success** | 31/40 (77.5%) | **37/40 (92.5%)** | 35/40 (87.5%)* |
+| **Constraint Violations** | 0 | **0** | **0** |
+| **Avg Tool Calls** | 3.83 | 2.75 | **2.48** |
+| **p50 Latency** | 15,596 ms | 13,656 ms | **12,936 ms** |
+| **p95 Latency** | 58,657 ms | 36,484 ms | **25,229 ms** |
+| **Total Tokens** | 746,966 | 528,988 | **405,508** |
+| **Estimated Cost (USD)** | $0.1158 | $0.0827 | **$0.0635** |
+
+*\*Run 3 hit Gemini's 500/day free-tier request cap on the final intents after 3 full eval runs; all failures are counted honestly.*
 
 See [evals/results.md](evals/results.md) and [docs/EVAL_NOTES.md](docs/EVAL_NOTES.md) for per-intent results and failure analysis.
 

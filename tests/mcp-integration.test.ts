@@ -1,6 +1,9 @@
 import { describe, it, expect, beforeAll } from "vitest";
+import { eq } from "drizzle-orm";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { db } from "@/db";
+import { orderConfirmations } from "@/db/schema";
 
 try {
   process.loadEnvFile?.();
@@ -200,7 +203,29 @@ describe("MCP /mcp Integration & Adversarial Tests", () => {
     expect(failures.length).toBe(1);
     expect(failures[0].data.error.code).toBe("CONFIRMATION_ALREADY_USED");
 
-    // 6. User B cannot track or cancel User A's order
+    // 6. Sequential reuse of confId2 -> CONFIRMATION_ALREADY_USED
+    const reuseRes = parseToolResult(
+      await clientA.callTool({ name: "place_order", arguments: { confirmation_id: confId2 } })
+    );
+    expect(reuseRes.isError).toBe(true);
+    expect(reuseRes.data.error.code).toBe("CONFIRMATION_ALREADY_USED");
+
+    // 7. Expired confirmation_id -> CONFIRMATION_EXPIRED
+    await clientA.callTool({ name: "add_to_cart", arguments: { dish_id: "D0001", quantity: 1 } });
+    const previewExp = parseToolResult(await clientA.callTool({ name: "preview_order", arguments: {} }));
+    const confExp = previewExp.data.confirmation_id as string;
+    await db
+      .update(orderConfirmations)
+      .set({ expiresAt: new Date(Date.now() - 60_000) })
+      .where(eq(orderConfirmations.id, confExp));
+
+    const expRes = parseToolResult(
+      await clientA.callTool({ name: "place_order", arguments: { confirmation_id: confExp } })
+    );
+    expect(expRes.isError).toBe(true);
+    expect(expRes.data.error.code).toBe("CONFIRMATION_EXPIRED");
+
+    // 8. User B cannot track or cancel User A's order
     const orderId = successes[0].data.order_id as string;
     const trackB = parseToolResult(
       await clientB.callTool({ name: "track_order", arguments: { order_id: orderId } })

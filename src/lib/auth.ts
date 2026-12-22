@@ -129,22 +129,29 @@ export async function authenticateMcpBearer(authHeader: string | null) {
   if (!rawToken) return null;
 
   const tokenHash = hashMcpToken(rawToken);
-  const [tokenRow] = await db
-    .select()
+  const [row] = await db
+    .select({
+      tokenId: mcpTokens.id,
+      user: users,
+    })
     .from(mcpTokens)
+    .innerJoin(users, eq(mcpTokens.userId, users.id))
     .where(and(eq(mcpTokens.tokenHash, tokenHash), isNull(mcpTokens.revokedAt)))
     .limit(1);
 
-  if (!tokenRow) return null;
-
-  const [user] = await db.select().from(users).where(eq(users.id, tokenRow.userId)).limit(1);
-  if (!user) return null;
+  if (!row) return null;
 
   // Update lastUsedAt asynchronously without blocking
   db.update(mcpTokens)
     .set({ lastUsedAt: new Date() })
-    .where(eq(mcpTokens.id, tokenRow.id))
+    .where(eq(mcpTokens.id, row.tokenId))
     .catch(() => {});
 
-  return user;
+  return row.user;
+}
+
+export async function getAuthenticatedUser(req: Request) {
+  const bearerUser = await authenticateMcpBearer(req.headers.get("authorization"));
+  if (bearerUser) return bearerUser;
+  return getSessionUser();
 }
