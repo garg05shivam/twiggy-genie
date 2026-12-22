@@ -1,5 +1,5 @@
-import { drizzle } from "drizzle-orm/node-postgres";
-import { Pool } from "pg";
+import { drizzle } from "drizzle-orm/neon-serverless";
+import { Pool } from "@neondatabase/serverless";
 import * as schema from "./schema";
 
 const globalForDb = globalThis as unknown as {
@@ -19,6 +19,9 @@ export function getPool(): Pool {
     globalForDb.pool = new Pool({
       connectionString: getDatabaseUrl(),
       max: 10,
+    });
+    globalForDb.pool.on("error", (err) => {
+      console.error("Neon pool idle client error:", err.message);
     });
   }
   return globalForDb.pool;

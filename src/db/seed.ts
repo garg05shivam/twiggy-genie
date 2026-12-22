@@ -119,7 +119,7 @@ export async function seedDatabase(dataDir = path.resolve(process.cwd(), "data")
   };
 }
 
-if (require.main === module) {
+if (process.argv[1]?.includes("seed")) {
   seedDatabase()
     .then(async (res) => {
       console.log(`Seeded ${res.restaurantsCount} restaurants and ${res.dishesCount} dishes.`);
