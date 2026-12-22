@@ -358,6 +358,7 @@ export async function runGenieTurn(input: GenieRunInput): Promise<GenieRunResult
 
   try {
     // Retries happen inside wrapModelWithRetry per model call—never re-running completed tool calls
+    let streamErr: unknown = null;
     const result = streamText({
       model: llm.model,
       system: buildSystemPrompt(input.userContext, input.preferenceSummary),
@@ -365,12 +366,24 @@ export async function runGenieTurn(input: GenieRunInput): Promise<GenieRunResult
       tools,
       maxRetries: 0,
       stopWhen: stepCountIs(8),
+      onError: ({ error }) => {
+        streamErr = error;
+      },
     });
 
     let fullText = "";
-    for await (const chunk of result.textStream) {
-      fullText += chunk;
-      input.onTextDelta?.(chunk);
+    try {
+      for await (const chunk of result.textStream) {
+        fullText += chunk;
+        input.onTextDelta?.(chunk);
+      }
+    } catch (err) {
+      if (streamErr instanceof Error) throw streamErr;
+      throw err;
+    }
+
+    if (!fullText && streamErr) {
+      throw streamErr instanceof Error ? streamErr : new Error(String(streamErr));
     }
 
     const usage = await result.totalUsage;
