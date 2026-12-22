@@ -74,13 +74,13 @@ twiggy-genie/
 
 ## 4. Phase Checklist
 
-- [ ] **Phase 1**: Setup, schema, migrations, seed (`Next.js`, `Drizzle`, `Vitest`, `Tailwind`, `data/*.json` idempotent seed).
-- [ ] **Phase 2**: Auth, profile, MCP token management, `POST /api/eval/token` with city aliases & rate limit.
-- [ ] **Phase 3**: Domain logic, all 8 guardrails in `src/domain/`, and comprehensive unit tests.
-- [ ] **Phase 4**: Stateless Streamable HTTP `/mcp` server, 8 exact tools, adversarial integration tests, MCP Inspector verification.
-- [ ] **Phase 5**: Genie agent (MCP client + Vercel AI SDK + code-enforced approval gate) and streaming web UI.
-- [ ] **Phase 6**: Order tracking over SSE + preference memory ("your usual").
-- [ ] **Phase 7**: End-to-end evals across all 40 intents (`evals/results.md`, `evals/results.json`, `docs/EVAL_NOTES.md`), fix failures honestly, rerun.
-- [ ] **Phase 8**: Deploy to Vercel and Neon, run integration tests against live URL.
-- [ ] **Phase 9**: Documentation (`README.md`, `ARCHITECTURE.md`, `docs/WALKTHROUGH.md`), CI workflow, final audit (M1–M6, G1–G3, section 4).
-- [ ] **Phase 10**: Bonus — Voice input/output (Web Speech API + fallback) and Hinglish understanding (`haan` vs `haan lekin...`), tested on live site.
+- [x] **Phase 1**: Setup, schema, migrations, seed (`Next.js`, `Drizzle`, `Vitest`, `Tailwind`, `data/*.json` idempotent seed).
+- [x] **Phase 2**: Auth, profile, MCP token management, `POST /api/eval/token` with city aliases & rate limit.
+- [x] **Phase 3**: Domain logic, all 8 guardrails in `src/domain/`, and comprehensive unit tests.
+- [x] **Phase 4**: Stateless Streamable HTTP `/mcp` server, 8 exact tools, adversarial integration tests, MCP Inspector verification.
+- [x] **Phase 5**: Genie agent (MCP client + Vercel AI SDK + code-enforced approval gate) and streaming web UI.
+- [x] **Phase 6**: Order tracking over SSE + preference memory ("your usual").
+- [x] **Phase 7**: End-to-end evals across all 40 intents (`evals/results.md`, `evals/results.json`, `docs/EVAL_NOTES.md`), fix failures honestly, rerun.
+- [x] **Phase 8**: Deploy to Vercel and Neon, run integration tests against live URL.
+- [x] **Phase 9**: Documentation (`README.md`, `ARCHITECTURE.md`, `docs/WALKTHROUGH.md`), CI workflow, final audit (M1–M6, G1–G3, section 4).
+- [x] **Phase 10**: Bonus — Voice input/output (Web Speech API + fallback) and Hinglish understanding (`haan` vs `haan lekin...`), tested on live site.
