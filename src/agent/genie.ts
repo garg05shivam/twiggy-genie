@@ -277,10 +277,42 @@ export async function runGenieTurn(input: GenieRunInput): Promise<GenieRunResult
   };
 
   const messages: ModelMessage[] = [
-    ...input.history.map((m) => ({
-      role: m.role,
-      content: m.content,
-    })),
+    ...input.history.map((m) => {
+      if (m.role === "assistant" && m.toolTraces && m.toolTraces.length > 0) {
+        const notes: string[] = [];
+        const lastPreview = [...m.toolTraces]
+          .reverse()
+          .find((t) => t.name === "preview_order" && !t.isError);
+        if (lastPreview?.result && typeof lastPreview.result === "object") {
+          const r = lastPreview.result as Record<string, unknown>;
+          if (typeof r.confirmation_id === "string") {
+            notes.push(
+              `[System context: preview_order already generated confirmation_id="${r.confirmation_id}", total_amount=${r.total_amount}, requires_extra_confirmation=${Boolean(r.requires_extra_confirmation)}. If the user approves, call place_order directly with this confirmation_id—do NOT call add_to_cart or preview_order again.]`
+            );
+          }
+        }
+        const highValErr = m.toolTraces.find(
+          (t) =>
+            t.name === "place_order" &&
+            t.isError &&
+            (t.result as { error?: { code?: string } } | undefined)?.error?.code ===
+              "HIGH_VALUE_CONFIRMATION_REQUIRED"
+        );
+        if (highValErr) {
+          notes.push(
+            `[System context: high-value confirmation was requested. If the user confirms again, call place_order with acknowledge_high_value: true.]`
+          );
+        }
+        return {
+          role: m.role,
+          content: notes.length > 0 ? `${m.content}\n\n${notes.join("\n")}` : m.content,
+        };
+      }
+      return {
+        role: m.role,
+        content: m.content,
+      };
+    }),
     {
       role: "user" as const,
       content: input.latestUserMessage,

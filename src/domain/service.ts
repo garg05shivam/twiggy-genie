@@ -149,6 +149,7 @@ export async function searchRestaurants(
     const isOpenNow =
       r.isOpen && (!shouldEnforceOpenHours() || isWithinOpenHours(r.openHours, now));
 
+    const queryTokens = queryLower.split(/\s+/).filter(Boolean);
     const rNameMatch =
       queryLower !== "" &&
       (r.name.toLowerCase().includes(queryLower) ||
@@ -172,7 +173,10 @@ export async function searchRestaurants(
         }
 
         if (queryLower !== "" && !rNameMatch) {
-          if (!d.name.toLowerCase().includes(queryLower)) return false;
+          const dLower = d.name.toLowerCase();
+          if (!dLower.includes(queryLower) && !queryTokens.every((tok) => dLower.includes(tok))) {
+            return false;
+          }
         }
         return true;
       })

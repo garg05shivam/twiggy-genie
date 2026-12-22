@@ -33,22 +33,35 @@ export function getLlmConfig(): LlmConfig {
 
 export function isRateLimitError(err: unknown): boolean {
   if (!err || typeof err !== "object") return false;
-  const e = err as { statusCode?: number; status?: number; message?: string; code?: string };
-  if (e.statusCode === 429 || e.status === 429) return true;
+  const e = err as {
+    statusCode?: number;
+    status?: number;
+    message?: string;
+    code?: string | number;
+    isRetryable?: boolean;
+  };
+  if (e.isRetryable) return true;
+  if (e.statusCode === 429 || e.status === 429 || e.statusCode === 503 || e.status === 503 || e.statusCode === 502) {
+    return true;
+  }
   const msg = (e.message || "").toLowerCase();
   return (
     msg.includes("429") ||
+    msg.includes("503") ||
+    msg.includes("unavailable") ||
+    msg.includes("high demand") ||
     msg.includes("rate limit") ||
     msg.includes("quota") ||
     msg.includes("resource_exhausted") ||
-    msg.includes("too many requests")
+    msg.includes("too many requests") ||
+    msg.includes("no output generated")
   );
 }
 
 export async function withRetry<T>(
   fn: () => Promise<T>,
-  maxAttempts = 4,
-  baseDelayMs = 1500
+  maxAttempts = 5,
+  baseDelayMs = 2000
 ): Promise<T> {
   let lastErr: unknown;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
