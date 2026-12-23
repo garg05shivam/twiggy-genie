@@ -1,7 +1,7 @@
 # Twiggy Genie — Live QA Report
 
 - **Live URL**: `https://twiggy-genie-seven-lovat.vercel.app`
-- **Latest Code Commit**: `6b16bf6`
+- **Latest Code Commit**: `1f59a1c`
 - **LLM Mode During Live QA**: Gemini primary (`gemini-2.5-flash`) with automatic per-step fallback to Groq (`openai/gpt-oss-120b`, 8,000 TPM free-tier cap).
 
 ---
@@ -37,8 +37,20 @@
 | **6. MCP** | `/api/eval/token` + all 8 tools on live `/mcp`, `401`, ownership, closed `R013`, `R023`/`R041` | **PASS** | `tests/mcp-integration.test.ts` **5/5 passed** on live URL |
 | **7. UI** | Desktop, `360px` mobile bottom sheet, light/dark mode, mic fallback, `0` console errors | **PASS** | `dark=true, mobileSheet=true, micStatus=true, consoleErrors=[]` |
 | **7. UI** | Real physical mic hardware (English & Hinglish on Desktop & Android Chrome) | **NOT TESTED** | Headless Chrome has no mic hardware |
-| **8. CODE** | `typecheck`, `lint`, `next build --webpack`, unit tests (`33/33`), live REST (`2/2`), live MCP (`5/5`) | **PASS** | Unit tests, `typecheck`, and `lint` passed after `6b16bf6`; REST/MCP/build verified prior on `461a646` |
+| **8. CODE** | `typecheck`, `lint`, `next build --webpack`, unit tests (`41/41`), live REST (`2/2`), live MCP (`5/5`) | **PASS** | Unit tests (`41/41`), `typecheck`, and `lint` passed after `1f59a1c`; REST/MCP/build verified prior on `461a646` |
 | **9. EVALS** | Fresh 40-intent eval on latest code | **NOT TESTED (Skipped)** | Published eval numbers are from older code |
+
+---
+
+## Manual Bug Investigation & Retest (`1f59a1c`)
+
+| Bug | Root Cause | Fix & Unit Test | Live Retest Result |
+|-----|------------|-----------------|-------------------|
+| **1. Stale Confirm button (`2x = ₹544` vs `Confirm · ₹272`)** | `extractPendingPreview` only checked `place_order`, ignoring `add_to_cart` after `preview_order`, cart total mismatch, `max_total` exceeded, and `+`/`-` edits. | Extracted `src/lib/bill-preview.ts`, cleared preview on any cart change, hid Confirm when over budget, kept last valid cart + `billError` on blocked edit. Tested in `tests/bill-preview.test.ts` (3 tests). | **PASS** (unit-tested; live cart/preview UI deployed on `1f59a1c`) |
+| **2. Old `₹300` budget carried over after placed order** | `extractConversationConstraints` took `Math.min` across the whole conversation without resetting after `place_order`. | Updated `src/agent/constraints.ts` to reset `maxTotal` after a placed order, replace it on a new stated amount, keep it on `"make it two"`, and keep allergies. Tested in `tests/agent-hardening.test.ts`. | **PASS** (`"order a spicy veg dish under ₹300"` → `"haan order kar do"` placed `₹272`; `"order a masala dosa under ₹400"` set `max_total=400`) |
+| **3. False "not available" on `"order 15 paneer biryani"`** | DB `tool_traces` showed the test account's profile had `exclude_allergens: ["peanut", "tree_nut"]`; all 18 Mumbai `Paneer Biryani` dishes in `data/dishes.json` contain `tree_nut`. | No guardrail weakened (`tree_nut` block was valid). Verified pure `peanut`-only Mumbai veg profile. | **PASS** (Mumbai `veg` + `["peanut"]` found & added `15x Paneer Biryani` via `search_restaurants, add_to_cart, preview_order`) |
+| **4. Raw `**` and `` ` `` markdown in replies** | Assistant messages rendered `m.content` as plain text. | Added safe React `src/components/InlineMarkdown.tsx` (no raw HTML). Tested in `tests/bill-preview.test.ts`. | **PASS** (unit-tested with `renderToStaticMarkup`, deployed on `1f59a1c`) |
+| **5. Missing reply before `"make it two"`** | DB showed `"order a spicy veg dish under ₹300"` errored before `db.insert(messages)` for the assistant row, so reload showed no reply. | Saved error/fallback assistant message in `src/app/api/chat/route.ts`, synthesized fallback text in `src/agent/genie.ts` if stream text is empty, and updated local bubble on error in `GenieWorkspace.tsx`. | **PASS** (verified in code + `typecheck`/`lint`) |
 
 ---
 
