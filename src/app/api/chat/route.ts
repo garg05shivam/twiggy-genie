@@ -165,8 +165,24 @@ export async function POST(req: Request) {
           model: result.model,
         });
       } catch (err) {
+        const errMessage =
+          err instanceof Error ? err.message : "Genie failed to respond.";
+        await db
+          .insert(messages)
+          .values({
+            conversationId,
+            role: "assistant",
+            content: errMessage,
+            toolTraces: [],
+          })
+          .catch(() => {});
+        await db
+          .update(conversations)
+          .set({ updatedAt: new Date() })
+          .where(eq(conversations.id, conversationId))
+          .catch(() => {});
         send("error", {
-          message: err instanceof Error ? err.message : "Genie failed to respond.",
+          message: errMessage,
         });
       } finally {
         controller.close();

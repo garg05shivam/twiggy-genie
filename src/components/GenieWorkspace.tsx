@@ -26,6 +26,8 @@ import {
   X,
 } from "lucide-react";
 import { DietaryMark, SpiceIndicator } from "./FoodSymbols";
+import { InlineMarkdown } from "./InlineMarkdown";
+import { extractPendingPreview } from "@/lib/bill-preview";
 import {
   combineVoiceInput,
   createVoiceSessionState,
@@ -194,40 +196,6 @@ function extractCompactDishes(traces: ToolTrace[]): CompactDishRow[] {
   return rows.slice(0, 6);
 }
 
-function extractPendingPreview(messages: ChatMessage[]) {
-  const allTraces = messages.flatMap((m) => (m.role === "assistant" ? m.toolTraces : []));
-  const previewTrace = [...allTraces]
-    .reverse()
-    .find((t) => t.name === "preview_order" && !t.isError);
-  if (!previewTrace || !previewTrace.result || typeof previewTrace.result !== "object") {
-    return null;
-  }
-  const r = previewTrace.result as Record<string, unknown>;
-  if (typeof r.confirmation_id !== "string") return null;
-
-  const previewIdx = allTraces.lastIndexOf(previewTrace);
-  const tracesAfterPreview = allTraces.slice(previewIdx + 1);
-  const alreadyPlaced = tracesAfterPreview.some(
-    (t) => t.name === "place_order" && !t.isError
-  );
-  if (alreadyPlaced) return null;
-
-  const highValueWarningShown = tracesAfterPreview.some(
-    (t) =>
-      t.name === "place_order" &&
-      t.isError &&
-      (t.result as { error?: { code?: string } } | undefined)?.error?.code ===
-        "HIGH_VALUE_CONFIRMATION_REQUIRED"
-  );
-
-  return {
-    confirmationId: r.confirmation_id,
-    requiresExtraConfirmation: Boolean(r.requires_extra_confirmation),
-    highValueWarningShown,
-    totalAmount: Number(r.total_amount ?? 0),
-  };
-}
-
 function OrderProgressLine({ status }: { status: string }) {
   if (status === "CANCELLED") {
     return (
@@ -303,6 +271,8 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
     warnings: string[];
   } | null>(null);
   const [billBusy, setBillBusy] = useState(false);
+  const [previewInvalidated, setPreviewInvalidated] = useState(false);
+  const [billError, setBillError] = useState<string | null>(null);
   const [darkMode, setDarkMode] = useState(false);
 
   const [listening, setListening] = useState(false);
@@ -439,6 +409,8 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
   async function updateCartQuantity(dishId: string, nextQuantity: number) {
     setCartBusyDish(dishId);
     setBillPreview(null);
+    setPreviewInvalidated(true);
+    setBillError(null);
     setError(null);
     try {
       const res = await fetch("/api/cart", {
@@ -452,7 +424,9 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error?.message || "Could not update bill.");
+        const msg = data.error?.message || "Could not update bill. Kept your last valid cart.";
+        setBillError(msg);
+        setError(msg);
       } else {
         setCart(data.cart);
       }
@@ -463,6 +437,8 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
 
   async function handleBillPreview() {
     setBillBusy(true);
+    setPreviewInvalidated(false);
+    setBillError(null);
     setError(null);
     try {
       const res = await fetch("/api/orders/preview", { method: "POST" });
@@ -600,6 +576,10 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
               )
             );
           } else if (eventType === "tool-trace") {
+            if (payload.trace?.name === "preview_order" && !payload.trace?.isError) {
+              setPreviewInvalidated(false);
+              setBillError(null);
+            }
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === assistantMsgId
@@ -623,13 +603,27 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
             );
           } else if (eventType === "error") {
             receivedDoneOrError = true;
-            setError(payload.message || "Error generating response");
+            const msg = payload.message || "Error generating response";
+            setError(msg);
+            if (replyChunks.length === 0) {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantMsgId ? { ...m, content: msg } : m
+                )
+              );
+            }
           }
         }
       }
 
       if (!receivedDoneOrError && replyChunks.length === 0) {
-        setError("Response timed out or was interrupted. Please try again.");
+        const timeoutMsg = "Response timed out or was interrupted. Please try again.";
+        setError(timeoutMsg);
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantMsgId && !m.content ? { ...m, content: timeoutMsg } : m
+          )
+        );
       }
 
       const finalReply = replyChunks.join("");
@@ -805,7 +799,8 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
     router.refresh();
   }
 
-  const pendingPreview = extractPendingPreview(messages);
+  const pendingPreview = extractPendingPreview(messages, cart, previewInvalidated);
+  const overBudget = Boolean(cart?.max_total && cart.subtotal > cart.max_total);
   const totalCartItems = cart?.items.reduce((s, i) => s + i.quantity, 0) ?? 0;
 
   const billAndOrdersPanel = (
@@ -911,7 +906,17 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
                 </div>
               </div>
 
-              {pendingPreview && !streaming ? (
+              {billError && (
+                <div className="rounded border border-[var(--danger)]/40 bg-[var(--danger-soft)] px-2.5 py-1.5 text-xs text-[var(--danger)]">
+                  {billError}
+                </div>
+              )}
+
+              {overBudget ? (
+                <div className="rounded border border-[var(--danger)]/40 bg-[var(--danger-soft)] px-2.5 py-2 text-xs text-[var(--danger)]">
+                  Cart total ₹{cart.subtotal} exceeds your ₹{cart.max_total} budget cap. Reduce quantity or remove items to confirm.
+                </div>
+              ) : pendingPreview && !streaming ? (
                 <button
                   type="button"
                   onClick={() => {
@@ -1194,8 +1199,17 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
                         : "w-full border border-[var(--border)] bg-[var(--surface)] text-[var(--ink)]"
                     }`}
                   >
-                    {m.content ||
-                      (streaming && m.role === "assistant" ? "Checking kitchens..." : "")}
+                    {m.role === "assistant" ? (
+                      m.content ? (
+                        <InlineMarkdown text={m.content} />
+                      ) : streaming ? (
+                        "Checking kitchens..."
+                      ) : (
+                        "No reply was saved for this turn."
+                      )
+                    ) : (
+                      m.content
+                    )}
 
                     {/* Compact Dish Rows from search/menu tool calls */}
                     {dishRows.length > 0 && (

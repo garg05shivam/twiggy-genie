@@ -311,11 +311,10 @@ export async function runGenieTurn(input: GenieRunInput): Promise<GenieRunResult
   const userApprovedThisTurn =
     Boolean(input.explicitButtonConfirm) || isExplicitApproval(input.latestUserMessage);
 
-  const userMessagesInConv = [
-    ...input.history.filter((m) => m.role === "user").map((m) => m.content),
-    input.latestUserMessage,
-  ];
-  const convConstraints = extractConversationConstraints(userMessagesInConv);
+  const convConstraints = extractConversationConstraints([
+    ...input.history,
+    { role: "user", content: input.latestUserMessage },
+  ]);
 
   function mergeExcludeAllergens(argsAllergens?: string[]): string[] | undefined {
     const merged = new Set<string>([
@@ -549,6 +548,24 @@ export async function runGenieTurn(input: GenieRunInput): Promise<GenieRunResult
 
     if (!fullText && streamErr) {
       throw streamErr instanceof Error ? streamErr : new Error(String(streamErr));
+    }
+
+    if (!fullText.trim()) {
+      const lastPreview = [...toolTraces]
+        .reverse()
+        .find((t) => t.name === "preview_order" && !t.isError);
+      const lastCart = [...toolTraces]
+        .reverse()
+        .find((t) => t.name === "add_to_cart" && !t.isError);
+      if (lastPreview?.result && typeof lastPreview.result === "object") {
+        const r = lastPreview.result as Record<string, unknown>;
+        fullText = `Your order preview is ready (Total: ₹${r.total_amount ?? ""}, ETA: ~${r.eta_minutes ?? ""} mins). Confirm when you're ready.`;
+      } else if (lastCart) {
+        fullText = "Updated your bill. Check the bill panel to preview or confirm your order.";
+      } else {
+        fullText = "I checked your request, but could not complete a response. Please try again.";
+      }
+      input.onTextDelta?.(fullText);
     }
 
     const usage = await result.totalUsage;

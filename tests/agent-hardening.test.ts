@@ -29,6 +29,37 @@ describe("Conversation constraints extraction", () => {
     expect(c.excludeAllergens).toEqual(["gluten", "soy"]);
     expect(c.maxTotal).toBeNull();
   });
+
+  it("resets spoken budget after an order is placed, replaces it on new amount, keeps on make-it-two, and keeps allergies", () => {
+    const turns = [
+      { role: "user" as const, content: "order something spicy under ₹300, no dairy" },
+      {
+        role: "assistant" as const,
+        content: "Order placed!",
+        toolTraces: [
+          {
+            toolCallId: "p1",
+            name: "place_order",
+            args: { confirmation_id: "c1" },
+            result: { order_id: "o1" },
+            durationMs: 10,
+            isError: false,
+          },
+        ],
+      },
+      { role: "user" as const, content: "order a masala dosa under ₹400" },
+      { role: "assistant" as const, content: "Preview ready" },
+      { role: "user" as const, content: "make it two" },
+    ];
+    const c = extractConversationConstraints(turns);
+    expect(c.maxTotal).toBe(400);
+    expect(c.excludeAllergens).toEqual(["dairy"]);
+
+    // After placed order with no new budget, maxTotal is null
+    const afterPlaceOnly = extractConversationConstraints(turns.slice(0, 2));
+    expect(afterPlaceOnly.maxTotal).toBeNull();
+    expect(afterPlaceOnly.excludeAllergens).toEqual(["dairy"]);
+  });
 });
 
 describe("Per-model-call retry & Gemini -> Groq fallback", () => {
