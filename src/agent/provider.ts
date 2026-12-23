@@ -126,6 +126,14 @@ export async function withRetry<T>(
 
 type RawLanguageModel = Exclude<LanguageModel, string>;
 
+export function formatRateLimitMessage(err?: unknown): string {
+  const detail =
+    err instanceof Error && err.message && !isRateLimitError(err)
+      ? ` (${err.message})`
+      : "";
+  return `AI chat providers are temporarily rate-limited${detail} — please try again in a minute. Your cart is saved, and your bill (Preview order → Confirm order) and the /mcp server still work normally.`;
+}
+
 export function wrapModelWithRetry(
   model: RawLanguageModel,
   retryFn: typeof withRetry = withRetry,
@@ -139,17 +147,18 @@ export function wrapModelWithRetry(
         try {
           return await retryFn(async () => await doGenerate());
         } catch (primaryErr) {
-          if (!isRateLimitError(primaryErr) || !fallbackResolver) {
+          if (!isRateLimitError(primaryErr)) {
             throw primaryErr;
+          }
+          if (!fallbackResolver) {
+            throw new Error(formatRateLimitMessage(primaryErr));
           }
           try {
             const fbModel = await fallbackResolver();
             if (!fbModel) throw primaryErr;
             return await retryFn(async () => await (fbModel as unknown as { doGenerate: (p: unknown) => ReturnType<typeof doGenerate> }).doGenerate(params));
           } catch (fbErr) {
-            throw new Error(
-              `AI chat providers are temporarily rate-limited (${fbErr instanceof Error ? fbErr.message : "fallback failed"}). Your bill (Preview order → Confirm order) and the /mcp server still work normally.`
-            );
+            throw new Error(formatRateLimitMessage(fbErr));
           }
         }
       },
@@ -157,17 +166,18 @@ export function wrapModelWithRetry(
         try {
           return await retryFn(async () => await doStream());
         } catch (primaryErr) {
-          if (!isRateLimitError(primaryErr) || !fallbackResolver) {
+          if (!isRateLimitError(primaryErr)) {
             throw primaryErr;
+          }
+          if (!fallbackResolver) {
+            throw new Error(formatRateLimitMessage(primaryErr));
           }
           try {
             const fbModel = await fallbackResolver();
             if (!fbModel) throw primaryErr;
             return await retryFn(async () => await (fbModel as unknown as { doStream: (p: unknown) => ReturnType<typeof doStream> }).doStream(params));
           } catch (fbErr) {
-            throw new Error(
-              `AI chat providers are temporarily rate-limited (${fbErr instanceof Error ? fbErr.message : "fallback failed"}). Your bill (Preview order → Confirm order) and the /mcp server still work normally.`
-            );
+            throw new Error(formatRateLimitMessage(fbErr));
           }
         }
       },

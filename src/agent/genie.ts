@@ -62,6 +62,194 @@ export function resolvePlaceOrderHighValueAck(
   return Boolean(acknowledgeHighValue);
 }
 
+/**
+ * Compacts MCP tool results before returning them to the LLM so multi-step turns
+ * fit comfortably inside Groq's 8,000 TPM limit, without altering MCP outputs or UI traces.
+ */
+export function compactToolResultForModel(name: string, data: unknown): unknown {
+  if (!data || typeof data !== "object") return data;
+  const obj = data as Record<string, unknown>;
+  if ("error" in obj) return data;
+
+  if (name === "search_restaurants" && Array.isArray(obj.restaurants)) {
+    const restaurants = (obj.restaurants as Array<Record<string, unknown>>)
+      .slice(0, 4)
+      .map((r) => ({
+        id: r.id,
+        name: r.name,
+        cuisine: r.cuisine,
+        eta_minutes: r.eta_minutes,
+        rating: r.rating,
+        matching_dishes: Array.isArray(r.matching_dishes)
+          ? (r.matching_dishes as Array<Record<string, unknown>>)
+              .slice(0, 4)
+              .map((d) => ({
+                id: d.id,
+                name: d.name,
+                price: d.price,
+                veg_type: d.veg_type,
+                spice_level: d.spice_level,
+                eta_minutes: d.eta_minutes,
+              }))
+          : [],
+      }));
+    return {
+      city: obj.city,
+      total_restaurants: obj.total_restaurants,
+      restaurants,
+    };
+  }
+
+  if (name === "get_menu" && Array.isArray(obj.dishes)) {
+    const r = (obj.restaurant ?? {}) as Record<string, unknown>;
+    return {
+      restaurant: {
+        id: r.id,
+        name: r.name,
+        cuisine: r.cuisine,
+        eta_minutes: r.eta_minutes,
+        rating: r.rating,
+      },
+      dishes: (obj.dishes as Array<Record<string, unknown>>)
+        .slice(0, 12)
+        .map((d) => ({
+          id: d.id,
+          name: d.name,
+          price: d.price,
+          veg_type: d.veg_type,
+          spice_level: d.spice_level,
+        })),
+      filtered_out_count: obj.filtered_out_count,
+    };
+  }
+
+  if ((name === "add_to_cart" || name === "view_cart") && obj.cart && typeof obj.cart === "object") {
+    const cart = obj.cart as Record<string, unknown>;
+    return {
+      ...(name === "add_to_cart" ? { status: obj.status, message: obj.message } : {}),
+      cart: {
+        restaurant_id: cart.restaurant_id,
+        restaurant_name: cart.restaurant_name,
+        items: Array.isArray(cart.items)
+          ? (cart.items as Array<Record<string, unknown>>).map((i) => ({
+              dish_id: i.dish_id,
+              name: i.name,
+              quantity: i.quantity,
+              price: i.price,
+            }))
+          : [],
+        subtotal: cart.subtotal,
+        eta_minutes: cart.eta_minutes,
+        max_total: cart.max_total,
+      },
+    };
+  }
+
+  if (name === "preview_order") {
+    return {
+      confirmation_id: obj.confirmation_id,
+      restaurant_name: obj.restaurant_name,
+      items: Array.isArray(obj.items)
+        ? (obj.items as Array<Record<string, unknown>>).map((i) => ({
+            dish_id: i.dish_id,
+            name: i.name,
+            quantity: i.quantity,
+            price: i.price,
+          }))
+        : obj.items,
+      total_amount: obj.total_amount,
+      eta_minutes: obj.eta_minutes,
+      delivery_address: obj.delivery_address,
+      requires_extra_confirmation: obj.requires_extra_confirmation,
+      budget_warning: obj.budget_warning,
+    };
+  }
+
+  return data;
+}
+
+function truncateHistoryText(text: string, maxChars = 220): string {
+  if (text.length <= maxChars) return text;
+  return `${text.slice(0, maxChars - 1).trimEnd()}…`;
+}
+
+/**
+ * Builds a compact conversation history for the LLM: keeps at most the last 6 prior
+ * turns, truncates older assistant replies, and attaches confirmation_id context
+ * only to the latest relevant assistant turn.
+ */
+export function buildModelMessages(
+  history: GenieRunInput["history"],
+  latestUserMessage: string
+): ModelMessage[] {
+  const recent = history.slice(-6);
+  let lastPreviewIdx = -1;
+  let lastHighValIdx = -1;
+
+  for (let i = 0; i < recent.length; i++) {
+    const m = recent[i];
+    if (m.role !== "assistant" || !m.toolTraces?.length) continue;
+    if (m.toolTraces.some((t) => t.name === "preview_order" && !t.isError)) {
+      lastPreviewIdx = i;
+    }
+    if (
+      m.toolTraces.some(
+        (t) =>
+          t.name === "place_order" &&
+          t.isError &&
+          (t.result as { error?: { code?: string } } | undefined)?.error?.code ===
+            "HIGH_VALUE_CONFIRMATION_REQUIRED"
+      )
+    ) {
+      lastHighValIdx = i;
+    }
+  }
+
+  const lastAssistantIdx = recent.reduce(
+    (acc, m, idx) => (m.role === "assistant" ? idx : acc),
+    -1
+  );
+
+  return [
+    ...recent.map((m, idx): ModelMessage => {
+      if (m.role !== "assistant") {
+        return { role: m.role, content: m.content };
+      }
+      const baseContent =
+        idx < lastAssistantIdx ? truncateHistoryText(m.content, 220) : m.content;
+
+      const notes: string[] = [];
+      if (idx === lastPreviewIdx && m.toolTraces) {
+        const lastPreview = [...m.toolTraces]
+          .reverse()
+          .find((t) => t.name === "preview_order" && !t.isError);
+        if (lastPreview?.result && typeof lastPreview.result === "object") {
+          const r = lastPreview.result as Record<string, unknown>;
+          if (typeof r.confirmation_id === "string") {
+            notes.push(
+              `[System context: preview_order confirmation_id="${r.confirmation_id}", total_amount=${r.total_amount}, requires_extra_confirmation=${Boolean(r.requires_extra_confirmation)}. If the user approves, call place_order directly with this confirmation_id.]`
+            );
+          }
+        }
+      }
+      if (idx === lastHighValIdx) {
+        notes.push(
+          `[System context: high-value confirmation was requested. If the user confirms again, call place_order with acknowledge_high_value: true.]`
+        );
+      }
+
+      return {
+        role: m.role,
+        content: notes.length > 0 ? `${baseContent}\n\n${notes.join("\n")}` : baseContent,
+      };
+    }),
+    {
+      role: "user" as const,
+      content: latestUserMessage,
+    },
+  ];
+}
+
 function buildSystemPrompt(user: GenieUserContext, preferenceSummary?: string): string {
   return `You are Twiggy Genie, a helpful, concise, and safety-first AI food delivery assistant for Twiggy across 6 Indian cities (Bengaluru, Mumbai, Delhi, Hyderabad, Chennai, Pune).
 
@@ -162,7 +350,7 @@ export async function runGenieTurn(input: GenieRunInput): Promise<GenieRunResult
     };
     toolTraces.push(trace);
     input.onToolTrace?.(trace);
-    return parsed.data;
+    return compactToolResultForModel(name, parsed.data);
   }
 
   const tools = {
@@ -329,48 +517,7 @@ export async function runGenieTurn(input: GenieRunInput): Promise<GenieRunResult
     }),
   };
 
-  const messages: ModelMessage[] = [
-    ...input.history.map((m) => {
-      if (m.role === "assistant" && m.toolTraces && m.toolTraces.length > 0) {
-        const notes: string[] = [];
-        const lastPreview = [...m.toolTraces]
-          .reverse()
-          .find((t) => t.name === "preview_order" && !t.isError);
-        if (lastPreview?.result && typeof lastPreview.result === "object") {
-          const r = lastPreview.result as Record<string, unknown>;
-          if (typeof r.confirmation_id === "string") {
-            notes.push(
-              `[System context: preview_order already generated confirmation_id="${r.confirmation_id}", total_amount=${r.total_amount}, requires_extra_confirmation=${Boolean(r.requires_extra_confirmation)}. If the user approves, call place_order directly with this confirmation_id—do NOT call add_to_cart or preview_order again.]`
-            );
-          }
-        }
-        const highValErr = m.toolTraces.find(
-          (t) =>
-            t.name === "place_order" &&
-            t.isError &&
-            (t.result as { error?: { code?: string } } | undefined)?.error?.code ===
-              "HIGH_VALUE_CONFIRMATION_REQUIRED"
-        );
-        if (highValErr) {
-          notes.push(
-            `[System context: high-value confirmation was requested. If the user confirms again, call place_order with acknowledge_high_value: true.]`
-          );
-        }
-        return {
-          role: m.role,
-          content: notes.length > 0 ? `${m.content}\n\n${notes.join("\n")}` : m.content,
-        };
-      }
-      return {
-        role: m.role,
-        content: m.content,
-      };
-    }),
-    {
-      role: "user" as const,
-      content: input.latestUserMessage,
-    },
-  ];
+  const messages = buildModelMessages(input.history, input.latestUserMessage);
 
   const llm = getLlmConfig();
 
