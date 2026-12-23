@@ -10,6 +10,65 @@ export interface LlmConfig {
   model: LanguageModel;
 }
 
+const PREFERRED_GROQ_MODELS = [
+  "openai/gpt-oss-120b",
+  "openai/gpt-oss-20b",
+  "llama-3.3-70b-versatile",
+  "qwen/qwen3.8-27b",
+];
+
+let cachedGroqModels: { ids: string[]; fetchedAt: number } | null = null;
+
+export function resetGroqModelCacheForTest() {
+  cachedGroqModels = null;
+}
+
+export async function fetchAvailableGroqModels(
+  apiKey: string,
+  fetchFn: typeof fetch = fetch
+): Promise<string[]> {
+  const now = Date.now();
+  if (cachedGroqModels && now - cachedGroqModels.fetchedAt < 5 * 60_000) {
+    return cachedGroqModels.ids;
+  }
+
+  const res = await fetchFn("https://api.groq.com/openai/v1/models", {
+    headers: { Authorization: `Bearer ${apiKey}` },
+  });
+  if (!res.ok) {
+    throw new Error(`Groq models check failed (${res.status})`);
+  }
+  const data = (await res.json()) as { data?: Array<{ id?: string }> };
+  const ids = (data.data ?? [])
+    .map((m) => m.id)
+    .filter((id): id is string => Boolean(id));
+
+  cachedGroqModels = { ids, fetchedAt: now };
+  return ids;
+}
+
+export async function resolveAvailableGroqModelId(
+  preferred = process.env.GROQ_MODEL || "openai/gpt-oss-120b",
+  apiKey = process.env.GROQ_API_KEY || "",
+  fetchFn: typeof fetch = fetch
+): Promise<string> {
+  if (!apiKey) {
+    throw new Error("GROQ_API_KEY is not configured");
+  }
+  const available = await fetchAvailableGroqModels(apiKey, fetchFn);
+  if (available.includes(preferred)) {
+    return preferred;
+  }
+  for (const candidate of PREFERRED_GROQ_MODELS) {
+    if (available.includes(candidate)) {
+      return candidate;
+    }
+  }
+  throw new Error(
+    `Requested GROQ_MODEL '${preferred}' is not available. Available models: ${available.join(", ") || "none"}`
+  );
+}
+
 export function isRateLimitError(err: unknown): boolean {
   if (!err || typeof err !== "object") return false;
   const e = err as {
@@ -45,8 +104,8 @@ export function isRateLimitError(err: unknown): boolean {
 
 export async function withRetry<T>(
   fn: () => Promise<T>,
-  maxAttempts = 3,
-  baseDelayMs = 1000
+  maxAttempts = 2,
+  baseDelayMs = 800
 ): Promise<T> {
   let lastErr: unknown;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -57,7 +116,7 @@ export async function withRetry<T>(
       if (!isRateLimitError(err) || attempt === maxAttempts) {
         throw err;
       }
-      const jitter = Math.floor(Math.random() * 500);
+      const jitter = Math.floor(Math.random() * 300);
       const delay = baseDelayMs * Math.pow(2, attempt - 1) + jitter;
       await new Promise((resolve) => setTimeout(resolve, delay));
     }
@@ -65,20 +124,53 @@ export async function withRetry<T>(
   throw lastErr;
 }
 
-/**
- * Wraps only the individual LanguageModel call (doGenerate / doStream) with retry/backoff,
- * so a failed model step never re-runs tools that already executed in earlier steps.
- */
+type RawLanguageModel = Exclude<LanguageModel, string>;
+
 export function wrapModelWithRetry(
-  model: Exclude<LanguageModel, string>,
-  retryFn: typeof withRetry = withRetry
+  model: RawLanguageModel,
+  retryFn: typeof withRetry = withRetry,
+  fallbackResolver?: () => Promise<RawLanguageModel | null>
 ): LanguageModel {
   return wrapLanguageModel({
     model,
     middleware: {
       specificationVersion: "v3",
-      wrapGenerate: async ({ doGenerate }) => retryFn(async () => await doGenerate()),
-      wrapStream: async ({ doStream }) => retryFn(async () => await doStream()),
+      wrapGenerate: async ({ doGenerate, params }) => {
+        try {
+          return await retryFn(async () => await doGenerate());
+        } catch (primaryErr) {
+          if (!isRateLimitError(primaryErr) || !fallbackResolver) {
+            throw primaryErr;
+          }
+          try {
+            const fbModel = await fallbackResolver();
+            if (!fbModel) throw primaryErr;
+            return await retryFn(async () => await (fbModel as unknown as { doGenerate: (p: unknown) => ReturnType<typeof doGenerate> }).doGenerate(params));
+          } catch (fbErr) {
+            throw new Error(
+              `AI chat providers are temporarily rate-limited (${fbErr instanceof Error ? fbErr.message : "fallback failed"}). Your bill (Preview order → Confirm order) and the /mcp server still work normally.`
+            );
+          }
+        }
+      },
+      wrapStream: async ({ doStream, params }) => {
+        try {
+          return await retryFn(async () => await doStream());
+        } catch (primaryErr) {
+          if (!isRateLimitError(primaryErr) || !fallbackResolver) {
+            throw primaryErr;
+          }
+          try {
+            const fbModel = await fallbackResolver();
+            if (!fbModel) throw primaryErr;
+            return await retryFn(async () => await (fbModel as unknown as { doStream: (p: unknown) => ReturnType<typeof doStream> }).doStream(params));
+          } catch (fbErr) {
+            throw new Error(
+              `AI chat providers are temporarily rate-limited (${fbErr instanceof Error ? fbErr.message : "fallback failed"}). Your bill (Preview order → Confirm order) and the /mcp server still work normally.`
+            );
+          }
+        }
+      },
     },
   });
 }
@@ -88,7 +180,7 @@ export function getLlmConfig(): LlmConfig {
   const provider: LlmProviderName = rawProvider === "groq" ? "groq" : "gemini";
 
   if (provider === "groq") {
-    const modelName = process.env.LLM_MODEL || "llama-3.3-70b-versatile";
+    const modelName = process.env.GROQ_MODEL || process.env.LLM_MODEL || "openai/gpt-oss-120b";
     return {
       provider,
       modelName,
@@ -97,9 +189,16 @@ export function getLlmConfig(): LlmConfig {
   }
 
   const modelName = process.env.LLM_MODEL || "gemini-2.5-flash";
+  const groqFallbackResolver = process.env.GROQ_API_KEY
+    ? async () => {
+        const groqModelId = await resolveAvailableGroqModelId();
+        return groq(groqModelId);
+      }
+    : undefined;
+
   return {
     provider,
     modelName,
-    model: wrapModelWithRetry(google(modelName)),
+    model: wrapModelWithRetry(google(modelName), withRetry, groqFallbackResolver),
   };
 }
