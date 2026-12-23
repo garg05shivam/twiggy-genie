@@ -26,6 +26,13 @@ import {
   X,
 } from "lucide-react";
 import { DietaryMark, SpiceIndicator } from "./FoodSymbols";
+import {
+  combineVoiceInput,
+  createVoiceSessionState,
+  mapVoiceErrorMessage,
+  processRecognitionResults,
+  type RecognitionResultLike,
+} from "@/lib/voice";
 
 interface UserSummary {
   id: string;
@@ -298,6 +305,7 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
   const [darkMode, setDarkMode] = useState(false);
 
   const [listening, setListening] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
   const [speakReplies, setSpeakReplies] = useState(false);
   const speechSupported = useSyncExternalStore(
     () => () => {},
@@ -310,7 +318,8 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
     },
     () => false
   );
-  const recognitionRef = useRef<{ stop: () => void } | null>(null);
+  const recognitionRef = useRef<{ stop: () => void; abort?: () => void } | null>(null);
+  const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
@@ -521,6 +530,7 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
     const trimmed = textToSend.trim();
     if (!trimmed || streaming) return;
 
+    stopVoiceInput();
     setError(null);
     setStreaming(true);
     if (!explicitButtonConfirm) setInput("");
@@ -642,50 +652,127 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
     }
   }
 
+  const stopVoiceInput = useCallback(() => {
+    if (silenceTimerRef.current) {
+      clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
+    }
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        // ignore if already stopped
+      }
+      recognitionRef.current = null;
+    }
+    setListening(false);
+  }, []);
+
+  useEffect(() => {
+    const onPageHide = () => stopVoiceInput();
+    window.addEventListener("pagehide", onPageHide);
+    return () => {
+      window.removeEventListener("pagehide", onPageHide);
+      stopVoiceInput();
+    };
+  }, [stopVoiceInput]);
+
   function toggleVoiceInput() {
-    if (listening && recognitionRef.current) {
-      recognitionRef.current.stop();
-      setListening(false);
+    setVoiceError(null);
+
+    if (listening || recognitionRef.current) {
+      stopVoiceInput();
       return;
+    }
+
+    if (!speechSupported) {
+      setVoiceError("Voice input is not supported in this browser. You can still type your order.");
+      return;
+    }
+
+    // Stop any spoken reply before starting the microphone
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
     }
 
     const win = window as unknown as {
       SpeechRecognition?: new () => {
         lang: string;
+        continuous: boolean;
         interimResults: boolean;
-        onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
-        onerror: () => void;
+        onresult: (e: { results: ArrayLike<RecognitionResultLike> }) => void;
+        onerror: (e: { error?: string }) => void;
         onend: () => void;
         start: () => void;
         stop: () => void;
+        abort?: () => void;
       };
       webkitSpeechRecognition?: new () => {
         lang: string;
+        continuous: boolean;
         interimResults: boolean;
-        onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
-        onerror: () => void;
+        onresult: (e: { results: ArrayLike<RecognitionResultLike> }) => void;
+        onerror: (e: { error?: string }) => void;
         onend: () => void;
         start: () => void;
         stop: () => void;
+        abort?: () => void;
       };
     };
     const Ctor = win.SpeechRecognition || win.webkitSpeechRecognition;
-    if (!Ctor) return;
+    if (!Ctor) {
+      setVoiceError("Voice input is not supported in this browser. You can still type your order.");
+      return;
+    }
 
     const rec = new Ctor();
     rec.lang = "en-IN";
-    rec.interimResults = false;
-    rec.onresult = (e) => {
-      const transcript = e.results[0]?.[0]?.transcript || "";
-      if (transcript) {
-        setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
-      }
+    rec.continuous = true;
+    rec.interimResults = true;
+
+    const baseInput = input;
+    const voiceState = createVoiceSessionState();
+
+    const resetSilenceTimer = () => {
+      if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = setTimeout(() => {
+        stopVoiceInput();
+      }, 4500);
     };
-    rec.onerror = () => setListening(false);
-    rec.onend = () => setListening(false);
+
+    rec.onresult = (e) => {
+      resetSilenceTimer();
+      const { committedText, interimText } = processRecognitionResults(
+        e.results,
+        voiceState
+      );
+      setInput(combineVoiceInput(baseInput, committedText, interimText));
+    };
+
+    rec.onerror = (e) => {
+      const msg = mapVoiceErrorMessage(e?.error || "unknown");
+      if (msg) setVoiceError(msg);
+      stopVoiceInput();
+    };
+
+    rec.onend = () => {
+      if (silenceTimerRef.current) {
+        clearTimeout(silenceTimerRef.current);
+        silenceTimerRef.current = null;
+      }
+      recognitionRef.current = null;
+      setListening(false);
+    };
+
     recognitionRef.current = rec;
     setListening(true);
-    rec.start();
+    resetSilenceTimer();
+    try {
+      rec.start();
+    } catch {
+      setVoiceError("Could not start microphone. Please try again or type your order.");
+      stopVoiceInput();
+    }
   }
 
   async function handleCancelOrder(orderId: string) {
@@ -1198,21 +1285,41 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
             }}
             className="border-t border-[var(--border)] bg-[var(--surface)] p-3 sm:px-6"
           >
+            {(listening || voiceError) && (
+              <div className="mx-auto mb-2 flex max-w-2xl items-center justify-between text-xs">
+                {listening ? (
+                  <span className="inline-flex items-center gap-1.5 rounded bg-[var(--beetroot-soft)] px-2.5 py-1 font-medium text-[var(--beetroot)]">
+                    <span className="h-2 w-2 rounded-full bg-[var(--beetroot)]" />
+                    Listening... speak your order, then press Send
+                  </span>
+                ) : (
+                  <span className="rounded bg-[var(--danger-soft)] px-2.5 py-1 text-[var(--danger)]">
+                    {voiceError}
+                  </span>
+                )}
+              </div>
+            )}
             <div className="mx-auto flex max-w-2xl items-center gap-2">
-              {speechSupported && (
-                <button
-                  type="button"
-                  onClick={toggleVoiceInput}
-                  aria-label={listening ? "Stop voice input" : "Start voice input"}
-                  className={`rounded-md border p-2.5 ${
-                    listening
-                      ? "border-[var(--danger)] bg-[var(--danger-soft)] text-[var(--danger)]"
-                      : "border-[var(--border)] text-[var(--ink-muted)] hover:bg-[var(--surface-muted)]"
-                  }`}
-                >
-                  {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={toggleVoiceInput}
+                aria-pressed={listening}
+                aria-label={listening ? "Stop voice input" : "Start voice input"}
+                title={
+                  speechSupported
+                    ? listening
+                      ? "Stop listening"
+                      : "Speak your order"
+                    : "Voice input not supported in this browser"
+                }
+                className={`rounded-md border p-2.5 ${
+                  listening
+                    ? "border-[var(--beetroot)] bg-[var(--beetroot)] text-white"
+                    : "border-[var(--border)] text-[var(--ink-muted)] hover:bg-[var(--surface-muted)]"
+                }`}
+              >
+                {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+              </button>
               <input
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
