@@ -37,7 +37,7 @@
 | **6. MCP** | `/api/eval/token` + all 8 tools on live `/mcp`, `401`, ownership, closed `R013`, `R023`/`R041` | **PASS** | `tests/mcp-integration.test.ts` **5/5 passed** on live URL |
 | **7. UI** | Desktop, `360px` mobile bottom sheet, light/dark mode, mic fallback, `0` console errors | **PASS** | `dark=true, mobileSheet=true, micStatus=true, consoleErrors=[]` |
 | **7. UI** | Real physical mic hardware (English & Hinglish on Desktop & Android Chrome) | **NOT TESTED** | Headless Chrome has no mic hardware |
-| **8. CODE** | `typecheck`, `lint`, `next build --webpack`, unit tests (`41/41`), live REST (`2/2`), live MCP (`5/5`) | **PASS** | Unit tests (`41/41`), `typecheck`, and `lint` passed after `1f59a1c`; REST/MCP/build verified prior on `461a646` |
+| **8. CODE** | `typecheck`, `lint`, `next build --webpack`, unit tests (`41/41`), live REST (`2/2`), live MCP (`5/5`) | **PASS** | All passed on `1f59a1c` (`TEST_BASE_URL=https://twiggy-genie-seven-lovat.vercel.app`) |
 | **9. EVALS** | Fresh 40-intent eval on latest code | **NOT TESTED (Skipped)** | Published eval numbers are from older code |
 
 ---

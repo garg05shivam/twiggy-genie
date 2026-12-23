@@ -120,7 +120,7 @@ npx @modelcontextprotocol/inspector
 
 ## Eval Results (40 Intents)
 
-> **Note:** The eval runs below were recorded on **older code** prior to the latest voice-input, Gemini→Groq fallback, and `refuse_or_alternative` eval-judge updates (`a6b072f`–`461a646`). A fresh 40-intent rerun was skipped due to Gemini's 500/day free-tier quota and Groq's 8,000 TPM cap.
+> **Note:** The eval runs below were recorded on **older code** prior to the latest voice-input, Gemini→Groq fallback, context compaction, and UI/bug-fix updates (latest code commit: `1f59a1c`). A fresh 40-intent rerun was not run to save API quota.
 
 Evaluated end-to-end against `/mcp` and the database (`npm run eval`) using `gemini` / `gemini-2.5-flash`:
 
@@ -156,6 +156,7 @@ All screenshots below were captured directly from the live deployment (`https://
 
 ## Known Limitations
 
+- **LLM daily limits & Groq fallback rate limits**: Gemini free tier has a daily request cap; automatic per-step fallback to Groq (`openai/gpt-oss-120b`) has an 8,000 tokens/minute free-tier limit, so rapid multi-step turns can still hit rate limits (in which case the chat asks you to try again in a minute while keeping your cart, bill panel, and `/mcp` server working).
 - **Dataset coverage for Biryani in Pune & Delhi**: `data/restaurants.json` and `data/dishes.json` contain 0 Biryani restaurants/dishes in Pune and Delhi, so Intents #5, #15, and #29 honestly report unavailability and offer safe alternatives rather than fabricating items.
 - **In-memory rate limiting on `/api/eval/token`**: Per-serverless-instance window (200 req/min/IP); multi-region production deployments should back this with Redis.
 - **Browser Voice API**: Web Speech API (`SpeechRecognition` / `speechSynthesis`) is browser-dependent (best supported in Chrome/Edge); text input always works as a fallback.

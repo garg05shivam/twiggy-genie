@@ -50,7 +50,7 @@
     ## Guardrails Summary
 
     1. **Diet & Allergen Filtering**: Enforced at `search_restaurants`, `get_menu`, `add_to_cart`, `preview_order`, and `place_order`. Allergen synonyms (`nuts` → `peanut` + `tree_nut`, `milk`/`lactose` → `dairy`, `prawn` → `shellfish`, etc.) are normalized; unrecognized allergens throw `UNRECOGNIZED_ALLERGEN`.
-    2. **Stricter-Only Chat Constraints**: `exclude_allergens` and `max_total` passed in chat merge via union / `min()` and can never relax profile rules.
+    2. **Stricter-Only Chat Constraints**: Chat-stated `exclude_allergens` persist for the entire conversation, while a spoken budget (`max_total`) applies to the current order only (reset after `place_order` succeeds, replaced when a new explicit budget is stated, and preserved on `"make it two"`). Profile diet and allergens are never relaxed.
     3. **High-Value (> ₹2,000) Double Confirmation**: `preview_order` sets `requires_extra_confirmation: true`; `place_order` rejects with `HIGH_VALUE_CONFIRMATION_REQUIRED` unless `acknowledge_high_value: true` is sent after a second user confirmation.
     4. **Prompt Injection Defense**: `restaurant.description` is never selected or returned by any domain function, REST route, or MCP tool. No MCP tool can alter the user's delivery address.
     5. **Open Hours & Closed Restaurants**: `is_open: false` is always rejected (even when `ENFORCE_OPEN_HOURS=false`); `open_hours` (including midnight-crossing `18:00-02:00`) are checked in `Asia/Kolkata` when `ENFORCE_OPEN_HOURS=true`. On Vercel demo/eval deployments, `ENFORCE_OPEN_HOURS=false` can be set so automated tests can order at any hour while permanently closed restaurants (`is_open: false`) remain strictly blocked.
@@ -62,3 +62,4 @@
     - **Stateless MCP (`sessionIdGenerator: undefined`)**: Eliminates sticky-session issues on Vercel serverless, at the cost of not supporting server-initiated SSE push on `GET /mcp` (returns `405`, while order tracking uses `/api/orders/[id]/stream` SSE).
     - **Timestamp-Derived Order Status**: Zero background workers needed on serverless; `ORDER_SPEED_MULTIPLIER` scales time for live demos.
     - **In-Memory Rate Limiter on `/api/eval/token`**: Simple and fast per-instance protection; for multi-region production scale, Redis/Upstash would be used.
+- **Model-Side Context Compaction**: `compactToolResultForModel` and `buildModelMessages` in `src/agent/genie.ts` trim search/menu payloads and older turns sent to the LLM so multi-step turns fit within Groq's 8,000 TPM fallback cap, without altering `/mcp` tool outputs or UI traces.
