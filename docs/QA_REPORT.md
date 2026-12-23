@@ -10,7 +10,7 @@
 
 1. **Voice Input Fixes**:
    - **Code fix & unit tests**: **DONE** — fixed repeated-word bug (`src/lib/voice.ts`, `src/components/GenieWorkspace.tsx`), added single-session lock + `voiceSessionIdRef` / `isActiveVoiceSession` guard ignoring late `onresult`/`onerror`/`onend` from superseded or aborted sessions, `abort()` on Send, `speechSynthesis.cancel()`, `continuous=true` + `interimResults=true`, 4.5s silence timeout, stop on pagehide, clear error messages, and `tests/voice.test.ts` (**4/4 passed**).
-   - **Real physical microphone hardware (Desktop Chrome & Android Chrome)**: **NOT TESTED** — cannot be proven in headless Chrome; manual verification steps are below.
+   - **Real physical microphone hardware**: **PASS** on **Chrome on Windows laptop** (manual test by user). Other devices/browsers (e.g., Android Chrome) were not tested.
 2. **Missing QA Cases**:
    - **Section 5 (`DELIVERED` via SSE)**: **PASS** (`eta=21m`, backdated `3600s` → SSE returned `"status":"DELIVERED"`).
    - **Section 2 (Non-veg refusal, missing restaurant, clarifying question)**: **PASS** (`"chicken biryani"` refused for veg user; `"Atlantis Kitchen 999"` reported not found with matches; `"something nice"` asked 1 clarifying question with empty cart).
@@ -36,8 +36,9 @@
 | **5. TRACKING** | Cancel before `PREPARING` (`CANCELLED`), cancel refused at `PREPARING` (`400`), `OUT_FOR_DELIVERY` & `DELIVERED` SSE | **PASS** | Verified via live UI, REST, SSE (`"status":"DELIVERED"`) & DB |
 | **6. MCP** | `/api/eval/token` + all 8 tools on live `/mcp`, `401`, ownership, closed `R013`, `R023`/`R041` | **PASS** | `tests/mcp-integration.test.ts` **5/5 passed** on live URL |
 | **7. UI** | Desktop, `360px` mobile bottom sheet, light/dark mode, mic fallback, `0` console errors | **PASS** | `dark=true, mobileSheet=true, micStatus=true, consoleErrors=[]` |
-| **7. UI** | Real physical mic hardware (English & Hinglish on Desktop & Android Chrome) | **NOT TESTED** | Headless Chrome has no mic hardware |
+| **7. UI** | Real physical mic hardware (Chrome on Windows laptop) | **PASS** | Manual test by user on Chrome (Windows laptop); Android Chrome not tested |
 | **8. CODE** | `typecheck`, `lint`, `next build --webpack`, unit tests (`41/41`), live REST (`2/2`), live MCP (`5/5`) | **PASS** | All passed on `1f59a1c` (`TEST_BASE_URL=https://twiggy-genie-seven-lovat.vercel.app`) |
+| **8. CI** | GitHub Actions CI | **PASS** | Confirmed green on `feb3402` by user |
 | **9. EVALS** | Fresh 40-intent eval on latest code | **NOT TESTED (Skipped)** | Published eval numbers are from older code |
 
 ---
