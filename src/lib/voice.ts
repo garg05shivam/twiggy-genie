@@ -20,6 +20,13 @@ export function createVoiceSessionState(): VoiceSessionState {
   };
 }
 
+export function isActiveVoiceSession(
+  currentSessionId: number,
+  eventSessionId: number
+): boolean {
+  return currentSessionId === eventSessionId;
+}
+
 /**
  * Processes a SpeechRecognitionResultList safely across desktop Chrome and Android Chrome.
  * - Deduplicates repeated final events at the same index or identical trailing segment (Android Chrome quirk).

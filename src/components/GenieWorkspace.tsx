@@ -29,6 +29,7 @@ import { DietaryMark, SpiceIndicator } from "./FoodSymbols";
 import {
   combineVoiceInput,
   createVoiceSessionState,
+  isActiveVoiceSession,
   mapVoiceErrorMessage,
   processRecognitionResults,
   type RecognitionResultLike,
@@ -319,6 +320,7 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
     () => false
   );
   const recognitionRef = useRef<{ stop: () => void; abort?: () => void } | null>(null);
+  const voiceSessionIdRef = useRef(0);
   const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -530,7 +532,7 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
     const trimmed = textToSend.trim();
     if (!trimmed || streaming) return;
 
-    stopVoiceInput();
+    stopVoiceInput(true);
     setError(null);
     setStreaming(true);
     if (!explicitButtonConfirm) setInput("");
@@ -652,14 +654,19 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
     }
   }
 
-  const stopVoiceInput = useCallback(() => {
+  const stopVoiceInput = useCallback((useAbort = false) => {
+    voiceSessionIdRef.current += 1;
     if (silenceTimerRef.current) {
       clearTimeout(silenceTimerRef.current);
       silenceTimerRef.current = null;
     }
     if (recognitionRef.current) {
       try {
-        recognitionRef.current.stop();
+        if (useAbort && recognitionRef.current.abort) {
+          recognitionRef.current.abort();
+        } else {
+          recognitionRef.current.stop();
+        }
       } catch {
         // ignore if already stopped
       }
@@ -730,17 +737,22 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
     rec.continuous = true;
     rec.interimResults = true;
 
+    const sessionId = voiceSessionIdRef.current + 1;
+    voiceSessionIdRef.current = sessionId;
     const baseInput = input;
     const voiceState = createVoiceSessionState();
 
     const resetSilenceTimer = () => {
       if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
       silenceTimerRef.current = setTimeout(() => {
-        stopVoiceInput();
+        if (isActiveVoiceSession(voiceSessionIdRef.current, sessionId)) {
+          stopVoiceInput();
+        }
       }, 4500);
     };
 
     rec.onresult = (e) => {
+      if (!isActiveVoiceSession(voiceSessionIdRef.current, sessionId)) return;
       resetSilenceTimer();
       const { committedText, interimText } = processRecognitionResults(
         e.results,
@@ -750,12 +762,14 @@ export default function GenieWorkspace({ initialUser }: { initialUser: UserSumma
     };
 
     rec.onerror = (e) => {
+      if (!isActiveVoiceSession(voiceSessionIdRef.current, sessionId)) return;
       const msg = mapVoiceErrorMessage(e?.error || "unknown");
       if (msg) setVoiceError(msg);
       stopVoiceInput();
     };
 
     rec.onend = () => {
+      if (!isActiveVoiceSession(voiceSessionIdRef.current, sessionId)) return;
       if (silenceTimerRef.current) {
         clearTimeout(silenceTimerRef.current);
         silenceTimerRef.current = null;

@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { extractConversationConstraints } from "@/agent/constraints";
+import { resolvePlaceOrderHighValueAck } from "@/agent/genie";
 import {
   resetGroqModelCacheForTest,
   resolveAvailableGroqModelId,
@@ -163,5 +164,33 @@ describe("Per-model-call retry & Gemini -> Groq fallback", () => {
       mockFetch as typeof fetch
     );
     expect(fallbackChosen).toBe("openai/gpt-oss-120b");
+  });
+});
+
+describe("High-value (> ₹2,000) two-step approval state transition", () => {
+  it("forces acknowledge_high_value=false on first confirmation and true on second confirmation even if omitted", () => {
+    // First "yes": warning not yet shown -> must force false so server shows warning
+    expect(
+      resolvePlaceOrderHighValueAck(
+        { requiresExtraConfirmation: true, highValueWarningShown: false },
+        true
+      )
+    ).toBe(false);
+
+    // Second "yes": warning already shown -> must force true even if LLM omits flag
+    expect(
+      resolvePlaceOrderHighValueAck(
+        { requiresExtraConfirmation: true, highValueWarningShown: true },
+        undefined
+      )
+    ).toBe(true);
+
+    // Normal order under ₹2,000: preserves passed boolean
+    expect(
+      resolvePlaceOrderHighValueAck(
+        { requiresExtraConfirmation: false, highValueWarningShown: false },
+        false
+      )
+    ).toBe(false);
   });
 });

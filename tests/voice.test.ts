@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   combineVoiceInput,
   createVoiceSessionState,
+  isActiveVoiceSession,
   mapVoiceErrorMessage,
   processRecognitionResults,
 } from "@/lib/voice";
@@ -62,5 +63,19 @@ describe("Voice recognition result handling", () => {
     expect(mapVoiceErrorMessage("audio-capture")).toContain("No microphone");
     expect(mapVoiceErrorMessage("network")).toContain("network error");
     expect(mapVoiceErrorMessage("aborted")).toBeNull();
+  });
+
+  it("ignores late events and onend/onerror from superseded or aborted sessions", () => {
+    let activeSessionId = 1;
+    expect(isActiveVoiceSession(activeSessionId, 1)).toBe(true);
+
+    // User sends message -> aborts session 1 and increments activeSessionId
+    activeSessionId += 1;
+    expect(isActiveVoiceSession(activeSessionId, 1)).toBe(false);
+
+    // User starts session 2 (id=3) -> old session 1's late onend/onresult cannot affect session 2
+    activeSessionId += 1;
+    expect(isActiveVoiceSession(activeSessionId, 1)).toBe(false);
+    expect(isActiveVoiceSession(activeSessionId, 3)).toBe(true);
   });
 });
