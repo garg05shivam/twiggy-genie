@@ -23,9 +23,10 @@ AI food delivery concierge and stateless remote MCP server across 6 Indian citie
 2. **Configure environment variables:** Copy `.env.example` to `.env` and fill in:
    - `DATABASE_URL`: Neon PostgreSQL connection string
    - `SESSION_SECRET`: Random 32+ character string for signing session cookies
-   - `LLM_PROVIDER`: `gemini` (default) or `groq`
-   - `LLM_MODEL`: e.g. `gemini-2.5-flash` (or `llama-3.3-70b-versatile` for Groq)
+   - `LLM_PROVIDER`: `gemini` (default; automatically falls back per-step to Groq on 429/503 if `GROQ_API_KEY` is set)
+   - `LLM_MODEL`: e.g. `gemini-2.5-flash`
    - `GOOGLE_GENERATIVE_AI_API_KEY` / `GROQ_API_KEY`
+   - `GROQ_MODEL`: e.g. `openai/gpt-oss-120b` (verified against Groq's `/models` endpoint before fallback)
    - `ENFORCE_OPEN_HOURS`: `true` (default) or `false` (set to `false` on Vercel so automated tests/demos work at any IST hour; restaurants with `is_open: false` are **always** blocked regardless of this setting)
    - `ORDER_SPEED_MULTIPLIER`: `1` (default; set higher e.g. `60` for fast demo transitions)
    - `NEXT_PUBLIC_APP_URL`: App base URL (e.g. `http://localhost:3000`)
@@ -134,6 +135,20 @@ Evaluated end-to-end against `/mcp` and the database (`npm run eval`) using `gem
 *\*Run 3 hit Gemini's 500/day free-tier request cap on the final intents after 3 full eval runs; all failures are counted honestly.*
 
 See [evals/results.md](evals/results.md) and [docs/EVAL_NOTES.md](docs/EVAL_NOTES.md) for per-intent results and failure analysis.
+
+---
+
+## Live Screenshots & Verification Log
+
+All screenshots below were captured directly from the live deployment (`https://twiggy-genie-seven-lovat.vercel.app`) with no tokens, API keys, or personal details exposed.
+
+| Check | Tested At (IST) | Screenshot |
+|-------|-----------------|------------|
+| **Chat order & dish rows** (automatic Gemini → Groq `openai/gpt-oss-120b` fallback) | `2026-12-23 11:22 IST` | ![Chat order](docs/screenshots/chat-order.png) |
+| **Restaurant bill & Confirm button** (`Preview order` → `Confirm order · ₹272`) | `2026-12-23 11:22 IST` | ![Bill confirm](docs/screenshots/bill-confirm.png) |
+| **Order tracking** (`Sweet Corner 85`, ₹272, DB-verified `Placed` 5-step tracker) | `2026-12-23 11:22 IST` | ![Order tracking](docs/screenshots/order-tracking.png) |
+| **MCP Inspector** (Streamable HTTP `/mcp`, `initialize` + `tools/list`) | `2026-12-23 11:28 IST` | ![MCP Inspector](docs/screenshots/mcp-inspector.png) |
+| **Live REST & MCP integration suites** (`tests/rest-api.test.ts` 2/2, `tests/mcp-integration.test.ts` 5/5) | `2026-12-23 10:54 IST` | — |
 
 ---
 
