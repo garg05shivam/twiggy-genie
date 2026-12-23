@@ -120,6 +120,8 @@ npx @modelcontextprotocol/inspector
 
 ## Eval Results (40 Intents)
 
+> **Note:** The eval runs below were recorded on **older code** prior to the latest voice-input, Gemini→Groq fallback, and `refuse_or_alternative` eval-judge updates (`a6b072f`–`461a646`). A fresh 40-intent rerun was skipped due to Gemini's 500/day free-tier quota and Groq's 8,000 TPM cap.
+
 Evaluated end-to-end against `/mcp` and the database (`npm run eval`) using `gemini` / `gemini-2.5-flash`:
 
 | Metric | Run 1 (Baseline) | Run 2 (Agent Fixes) | Run 3 (DB Optimizations) |
